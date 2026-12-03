@@ -391,8 +391,12 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
 		encoding: "utf8",
 		timeout: SIGNER_TIMEOUT_MS
 	});
+	if (r.error?.code === "ETIMEDOUT") throw new Error(`signer child ${nodePath} timed out after ${SIGNER_TIMEOUT_MS / 1e3} s`);
 	if (r.error && !(r.error.code === "EPIPE" && r.status !== null)) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
-	if (r.status !== 0) throw new Error(`signer child ${nodePath} failed with status ${r.status}: ${String(r.stderr ?? "").trim().slice(0, 300)}`);
+	if (r.status !== 0) {
+		const how = r.status === null ? `was killed by ${r.signal}` : `failed with status ${r.status}`;
+		throw new Error(`signer child ${nodePath} ${how}: ${String(r.stderr ?? "").trim().slice(0, 300)} (ML-DSA-65 needs a node with OpenSSL >= 3.5; set SUBSTRATE_NODE_PATH)`);
+	}
 	let out;
 	try {
 		out = JSON.parse(r.stdout);
@@ -406,6 +410,7 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
 		exp: out.exp
 	};
 }
+const nodeTokens = /* @__PURE__ */ new Map();
 function mint(kid, key, alg, ns, capabilities, aud) {
 	const now = Math.floor(Date.now() / 1e3);
 	const exp = now + TTL_SECONDS;
@@ -496,7 +501,10 @@ function createAgentAuth(env, opts) {
 		key = createPrivateKey(pem);
 		alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
 		if (alg === void 0 && key.asymmetricKeyType !== void 0) return misconfigured(`${keyPath} is a ${key.asymmetricKeyType} key; agent tokens need an ML-DSA-65 or EdDSA key`);
-		if (opts.signer !== "node") sign(null, Buffer.alloc(1), key);
+		if (opts.signer !== "node") {
+			sign(null, Buffer.alloc(1), key);
+			if (alg === void 0) throw new Error("this runtime reports no type for the key");
+		}
 	} catch (err) {
 		loadError = err;
 	}
@@ -510,7 +518,21 @@ function createAgentAuth(env, opts) {
 	if (useNode) {
 		const nodePath = env.SUBSTRATE_NODE_PATH || "node";
 		const nodeAlg = alg ?? "ML-DSA-65";
-		mintFor = (aud) => mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+		mintFor = (aud) => {
+			const k = JSON.stringify([
+				nodePath,
+				keyPath,
+				kid,
+				ns,
+				capabilities,
+				aud
+			]);
+			const hit = nodeTokens.get(k);
+			if (hit !== void 0 && hit.exp - REFRESH_SKEW > Math.floor(Date.now() / 1e3)) return hit;
+			const fresh = mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+			nodeTokens.set(k, fresh);
+			return fresh;
+		};
 		let defaultAud = null;
 		try {
 			defaultAud = audienceOf(env.SUBSTRATE_URL);
@@ -519,7 +541,7 @@ function createAgentAuth(env, opts) {
 			const first = mintFor(defaultAud ?? PROBE_AUDIENCE);
 			if (defaultAud !== null) cached.set(defaultAud, first);
 		} catch (err) {
-			return misconfigured(String(err?.message ?? err));
+			return misconfigured(`cannot sign with ${keyPath}${loadError === void 0 ? "" : ` (in-process: ${String(loadError?.message ?? loadError)})`}: ${String(err?.message ?? err)}`);
 		}
 	}
 	return {
