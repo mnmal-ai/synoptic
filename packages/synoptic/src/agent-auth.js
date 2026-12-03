@@ -117,6 +117,9 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
     encoding: 'utf8',
     timeout: SIGNER_TIMEOUT_MS
   });
+  if (r.error?.code === 'ETIMEDOUT') {
+    throw new Error(`signer child ${nodePath} timed out after ${SIGNER_TIMEOUT_MS / 1000} s`);
+  }
   // A child that exits before reading stdin yields EPIPE; its status and stderr below say why.
   if (r.error && !(r.error.code === 'EPIPE' && r.status !== null)) {
     throw new Error(
@@ -124,10 +127,11 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
     );
   }
   if (r.status !== 0) {
+    const how = r.status === null ? `was killed by ${r.signal}` : `failed with status ${r.status}`;
     throw new Error(
-      `signer child ${nodePath} failed with status ${r.status}: ${String(r.stderr ?? '')
+      `signer child ${nodePath} ${how}: ${String(r.stderr ?? '')
         .trim()
-        .slice(0, 300)}`
+        .slice(0, 300)} (ML-DSA-65 needs a node with OpenSSL >= 3.5; set SUBSTRATE_NODE_PATH)`
     );
   }
   let out;
@@ -141,6 +145,10 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
   }
   return { jwt: out.jwt, exp: out.exp };
 }
+
+// Node-child tokens, shared by every createAgentAuth in this process: the skins rebuild their auth
+// per turn, and each construction would otherwise spawn a child.
+const nodeTokens = new Map();
 
 function mint(kid, key, alg, ns, capabilities, aud) {
   const now = Math.floor(Date.now() / 1000);
@@ -240,14 +248,18 @@ export function createAgentAuth(env, opts) {
   try {
     key = createPrivateKey(pem);
     alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
-    // An undefined type is a runtime that cannot name the key, so the probe decides; a named
-    // type outside the table loads fine and then 401s every request.
+    // An undefined type is a runtime that cannot name the key, so the probe sends it to the node
+    // child; a named type outside the table loads fine and then 401s every request.
     if (alg === undefined && key.asymmetricKeyType !== undefined) {
       return misconfigured(
         `${keyPath} is a ${key.asymmetricKeyType} key; agent tokens need an ML-DSA-65 or EdDSA key`
       );
     }
-    if (opts.signer !== 'node') cryptoSign(null, Buffer.alloc(1), key);
+    if (opts.signer !== 'node') {
+      cryptoSign(null, Buffer.alloc(1), key);
+      // A runtime that signs but cannot name the key would emit a header without alg.
+      if (alg === undefined) throw new Error('this runtime reports no type for the key');
+    }
   } catch (err) {
     loadError = err;
   }
@@ -302,7 +314,14 @@ export function createAgentAuth(env, opts) {
     const nodePath = env.SUBSTRATE_NODE_PATH || 'node';
     // A runtime that cannot name the key's type is one that cannot load ML-DSA, so that is the alg.
     const nodeAlg = alg ?? 'ML-DSA-65';
-    mintFor = (aud) => mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+    mintFor = (aud) => {
+      const k = JSON.stringify([nodePath, keyPath, kid, ns, capabilities, aud]);
+      const hit = nodeTokens.get(k);
+      if (hit !== undefined && hit.exp - REFRESH_SKEW > Math.floor(Date.now() / 1000)) return hit;
+      const fresh = mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+      nodeTokens.set(k, fresh);
+      return fresh;
+    };
     // Mint once now so a broken child surfaces as `warning`, not as a silent anonymous read later.
     let defaultAud = null;
     try {
@@ -314,7 +333,11 @@ export function createAgentAuth(env, opts) {
       const first = mintFor(defaultAud ?? PROBE_AUDIENCE);
       if (defaultAud !== null) cached.set(defaultAud, first);
     } catch (err) {
-      return misconfigured(String(err?.message ?? err));
+      const inProcess =
+        loadError === undefined ? '' : ` (in-process: ${String(loadError?.message ?? loadError)})`;
+      return misconfigured(
+        `cannot sign with ${keyPath}${inProcess}: ${String(err?.message ?? err)}`
+      );
     }
   }
   return {

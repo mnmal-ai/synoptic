@@ -528,12 +528,53 @@ describe('node signer', () => {
     expect(auth.getAuthHeader(URL_)).toBeNull();
   });
 
-  it('refuses a key type outside the table, in the child too', () => {
+  it('refuses an RSA key before spawning the child', () => {
     const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
     const p = join(dir, 'rsa.key');
     writeFileSync(p, rsa.export({ type: 'pkcs8', format: 'pem' }));
     const auth = createAgentAuth(envFor(p), { signer: 'node' });
     expect(auth.warning).toContain('ML-DSA-65 or EdDSA');
+  });
+
+  it('a child failure names the key path, the remedy and the status', () => {
+    const bad = script('hint-node', 'echo "boom" >&2; exit 1');
+    const keyPath = keyAt('agent.key');
+    const auth = createAgentAuth(envFor(keyPath, { SUBSTRATE_NODE_PATH: bad }), { signer: 'node' });
+    expect(auth.warning).toContain(`cannot sign with ${keyPath}`);
+    expect(auth.warning).toContain('OpenSSL >= 3.5');
+    expect(auth.warning).toContain('SUBSTRATE_NODE_PATH');
+  });
+
+  it('a child that outlives the timeout says it timed out', () => {
+    const slow = script('slow-node', 'exec sleep 30');
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: slow }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain('timed out after 10 s');
+    expect(auth.warning).not.toContain('cannot run node');
+  }, 20000);
+
+  it('a child killed by a signal names the signal', () => {
+    const killed = script('killed-node', 'kill -9 $$');
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: killed }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain('SIGKILL');
+    expect(auth.warning).not.toContain('status null');
+  });
+
+  it('a second construction with the same identity reuses the child token', () => {
+    const count = join(dir, 'cache-spawns');
+    writeFileSync(count, '');
+    const wrap = script('cache-node', `echo x >> '${count}'\nexec '${process.execPath}' "$@"`);
+    const keyPath = keyAt('cache.key');
+    const env = envFor(keyPath, { SUBSTRATE_NODE_PATH: wrap });
+    const first = createAgentAuth(env, { signer: 'node' });
+    const second = createAgentAuth(env, { signer: 'node' });
+    const spawns = () => readFileSync(count, 'utf8').split('\n').filter(Boolean).length;
+    expect(spawns()).toBe(1);
+    expect(second.getAuthHeader(URL_)).toBe(first.getAuthHeader(URL_));
+    expect(spawns()).toBe(1);
   });
 
   it('refreshes through the child once per audience per token lifetime', () => {
