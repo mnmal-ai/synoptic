@@ -47,7 +47,8 @@ export function onboard(harness, opts = {}) {
   const identity = provisionIdentity(agent, {
     namespaces: capability.namespaces,
     ...(opts.host !== undefined ? { host: opts.host } : {}),
-    ...(opts.keyDir !== undefined ? { keyDir: opts.keyDir } : {})
+    ...(opts.keyDir !== undefined ? { keyDir: opts.keyDir } : {}),
+    ...(opts.algorithm !== undefined ? { algorithm: opts.algorithm } : {})
   });
 
   // Muse has no project-scope MCP file (one fleet server, user scope only),

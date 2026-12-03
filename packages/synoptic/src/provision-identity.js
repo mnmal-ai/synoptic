@@ -48,19 +48,29 @@ function expandHome(p) {
 }
 
 // Node, not openssl: the openssl on macOS and on Linux do not agree on Ed25519.
+// argv tail: <algorithm> <keyPath> <pubPath>. The algorithm is a fixed token
+// from ALGORITHMS, never caller text. A failed generation prints one stderr
+// line (no single quotes: this string sits inside a shell single-quoted arg).
 const KEYGEN_JS =
-  'const [key, pub] = process.argv.slice(-2);' +
-  'const pair = require("node:crypto").generateKeyPairSync("ed25519", {' +
+  'const [alg, key, pub] = process.argv.slice(-3);' +
+  'const { generateKeyPairSync } = require("node:crypto");' +
+  'let pair;' +
+  'try { pair = generateKeyPairSync(alg, {' +
   'privateKeyEncoding: { type: "pkcs8", format: "pem" },' +
-  'publicKeyEncoding: { type: "spki", format: "pem" } });' +
+  'publicKeyEncoding: { type: "spki", format: "pem" } }); }' +
+  'catch (e) { console.error("keygen " + alg + " failed on OpenSSL " + process.versions.openssl +' +
+  ' "; pass algorithm: ed25519 (or --algorithm ed25519)"); process.exit(1); }' +
   'const { writeFileSync } = require("node:fs");' +
   'writeFileSync(key, pair.privateKey, { mode: 0o600, flag: "wx" });' +
-  'writeFileSync(pub, pair.publicKey);';
+  'writeFileSync(pub, pair.publicKey, { flag: "wx" });';
+
+const ALGORITHMS = ['ml-dsa-65', 'ed25519'];
 
 /**
  * @param {string} agent  short agent label, e.g. 'cursor', 'gemini', 'codex'
  * @param {{ host?: string, project?: string, keyDir?: string, runtimeEnv?: string, store?: string,
- *           namespace?: string, namespaces?: ReadonlyArray<string>, caps?: ReadonlyArray<string> }} [opts]
+ *           namespace?: string, namespaces?: ReadonlyArray<string>, caps?: ReadonlyArray<string>,
+ *           algorithm?: 'ml-dsa-65' | 'ed25519', rekey?: boolean, url?: string }} [opts]
  * @returns {{ agent: string, host: string, kid: string, keyPath: string, pubPath: string,
  *            namespaces: ReadonlyArray<string>, caps: ReadonlyArray<string>,
  *            steps: Array<{ id: string, label: string, privileged: boolean, commands: string[] }> }}
@@ -81,8 +91,16 @@ export function provisionIdentity(agent, opts = {}) {
   const store = opts.store ?? '${SUBSTRATE_DATABASE_URL}';
 
   const kid = opts.project ? `${agent}-${opts.project}@${host}` : `${agent}@${host}`;
-  const keyPath = `${keyDir}/${kid}.key`;
-  const pubPath = `${keyDir}/${kid}.pub`;
+  const algorithm = opts.algorithm ?? 'ml-dsa-65';
+  if (!ALGORITHMS.includes(algorithm)) {
+    throw new Error(
+      `provisionIdentity: algorithm must be one of ${ALGORITHMS.join(', ')} (got '${algorithm}')`
+    );
+  }
+  // A re-key writes beside the old key, never over it.
+  const stem = opts.rekey ? `${keyDir}/${kid}.${algorithm}` : `${keyDir}/${kid}`;
+  const keyPath = `${stem}.key`;
+  const pubPath = `${stem}.pub`;
 
   // An explicit empty list is a caller ERROR, not a request for no authority:
   // `--ns ''` is not a narrower grant, it is a malformed one, and silently
@@ -105,16 +123,43 @@ export function provisionIdentity(agent, opts = {}) {
   const nsCsv = namespaces.join(',');
   const capsCsv = caps.join(',');
 
+  const keygen = {
+    id: 'keygen',
+    label: `Generate the ${algorithm} keypair (local, private key stays on this box)`,
+    privileged: false,
+    commands: [
+      `mkdir -p ${keyDir} && chmod 700 ${keyDir}`,
+      `node -e '${KEYGEN_JS}' ${algorithm} ${keyPath} ${pubPath}`
+    ]
+  };
+
+  if (opts.rekey) {
+    const steps = [
+      keygen,
+      {
+        id: 'rekey',
+        label:
+          'Re-key over HTTP with the operator admin credential against the running server ' +
+          '(the registry refreshes live; no restart)',
+        privileged: true,
+        commands: [
+          `${adminBin} rekey "${kid}" --pubkey ${pubPath}${opts.url ? ` --url ${opts.url}` : ''}`
+        ]
+      },
+      {
+        id: 'switch',
+        label:
+          `Edit this repo's .claude/settings.local.json so env.SUBSTRATE_AGENT_KEY_PATH is ` +
+          `${keyPath}, restart the sessions, and delete the old key only after whoami returns ${kid}`,
+        privileged: false,
+        commands: [`echo ${keyPath}`]
+      }
+    ];
+    return { agent, host, kid, keyPath, pubPath, namespaces, caps, steps };
+  }
+
   const steps = [
-    {
-      id: 'keygen',
-      label: 'Generate the Ed25519 keypair (local, private key stays on this box)',
-      privileged: false,
-      commands: [
-        `mkdir -p ${keyDir} && chmod 700 ${keyDir}`,
-        `node -e '${KEYGEN_JS}' ${keyPath} ${pubPath}`
-      ]
-    },
+    keygen,
     {
       id: 'register',
       // The label names the grant. An operator approving a privileged step reads
