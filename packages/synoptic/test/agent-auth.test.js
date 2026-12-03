@@ -493,6 +493,21 @@ describe('node signer', () => {
     expect(auth.getAuthHeader(URL_)).toBeNull();
   });
 
+  it('a child that exits without reading stdin still reports its status and stderr', () => {
+    const bad = script('early-exit-node', 'exec 0<&-; echo "early-exit marker" >&2; exit 3');
+    // An oversized request overflows the pipe buffer, so the write blocks until the child's stdin closes and hits EPIPE.
+    const auth = createAgentAuth(
+      envFor(keyAt('agent.key'), {
+        SUBSTRATE_NODE_PATH: bad,
+        SUBSTRATE_AGENT_KEY_ID: 'k'.repeat(500000)
+      }),
+      { signer: 'node' }
+    );
+    expect(auth.warning).toMatch(/status 3/);
+    expect(auth.warning).toContain('early-exit marker');
+    expect(auth.warning).not.toContain('cannot run node');
+  });
+
   it('a key path with spaces and quotes signs', () => {
     const odd = join(dir, `a b'c"d`);
     writeFileSync(odd, pem);
