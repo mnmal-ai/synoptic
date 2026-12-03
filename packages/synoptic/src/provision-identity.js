@@ -61,8 +61,10 @@ const KEYGEN_JS =
   'catch (e) { console.error("keygen " + alg + " failed on OpenSSL " + process.versions.openssl +' +
   ' "; pass algorithm: ed25519 (or --algorithm ed25519)"); process.exit(1); }' +
   'const { writeFileSync } = require("node:fs");' +
-  'writeFileSync(key, pair.privateKey, { mode: 0o600, flag: "wx" });' +
-  'writeFileSync(pub, pair.publicKey, { flag: "wx" });';
+  'let path = key;' +
+  'try { writeFileSync(key, pair.privateKey, { mode: 0o600, flag: "wx" });' +
+  ' path = pub; writeFileSync(pub, pair.publicKey, { flag: "wx" }); }' +
+  'catch (e) { console.error(e.code === "EEXIST" ? path + " already exists; move it aside and rerun" : String(e.message)); process.exit(1); }';
 
 const ALGORITHMS = ['ml-dsa-65', 'ed25519'];
 
@@ -130,7 +132,9 @@ export function provisionIdentity(agent, opts = {}) {
     privileged: false,
     commands: [
       `mkdir -p ${keyDir} && chmod 700 ${keyDir}`,
-      `node -e '${KEYGEN_JS}' ${algorithm} ${keyPath} ${pubPath}`
+      `node -e '${KEYGEN_JS}' ${algorithm} ${keyPath} ${pubPath}`,
+      // A re-key's operator may run the next step on another host, so show the key to carry there.
+      ...(opts.rekey ? [`cat ${pubPath}`] : [])
     ]
   };
 
@@ -141,7 +145,8 @@ export function provisionIdentity(agent, opts = {}) {
         id: 'rekey',
         label:
           'Re-key over HTTP with the operator admin credential against the running server ' +
-          '(the registry refreshes live; no restart)',
+          '(the registry refreshes live; no restart). Save the public key PEM that keygen ' +
+          'printed to a file on the operator host and pass that path as --pubkey',
         privileged: true,
         commands: [
           `${adminBin} rekey "${kid}" --pubkey ${pubPath}${opts.url ? ` --url '${opts.url.replaceAll("'", "'\\''")}'` : ''}`
@@ -151,14 +156,15 @@ export function provisionIdentity(agent, opts = {}) {
         id: 'switch',
         label:
           `Run promptly after rekey: the old key stops verifying once rekey succeeds, so this ` +
-          `agent's sessions are locked out until this is done. Edit this repo's ` +
-          `.claude/settings.local.json so env.SUBSTRATE_AGENT_KEY_PATH is ${keyPath} ` +
-          `(replacing ${previousKeyPath}), then restart the sessions. Confirm with the whoami ` +
-          `tool, or GET <SUBSTRATE_URL>/substrate/v1/whoami, from a restarted session: it must ` +
-          `return ${kid}. Delete the old key by hand only after that.`,
+          `agent's sessions are locked out until this is done. Wherever this agent's ` +
+          `SUBSTRATE_AGENT_KEY_PATH is set (Claude Code: .claude/settings.local.json), set it to ` +
+          `${keyPath}, replacing the current value (by default ${previousKeyPath}), then restart ` +
+          `the sessions. Confirm with the whoami tool in a restarted session (a signed request; ` +
+          `a bare GET of /substrate/v1/whoami is anonymous): it must return ${kid}. Delete the ` +
+          `old key by hand only after that.`,
         privileged: false,
         commands: [
-          '# Edit .claude/settings.local.json: env.SUBSTRATE_AGENT_KEY_PATH -> the new key',
+          '# Set SUBSTRATE_AGENT_KEY_PATH to the new key where this agent sets it (Claude Code: .claude/settings.local.json)',
           `echo "new key: ${keyPath}"`,
           `echo "old key (delete only after whoami returns ${kid}): ${previousKeyPath}"`
         ]

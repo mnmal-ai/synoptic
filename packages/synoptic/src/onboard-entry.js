@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Thin CLI over the agent-onboarding pipeline:
 //   node bin/onboard.mjs <harness> [--project X] [--host X] [--substrate-url URL]
-//                        [--mcp-bin PATH] [--target-dir DIR] [--scope project|user] [--apply]
+//                        [--mcp-bin PATH] [--target-dir DIR] [--scope project|user]
+//                        [--algorithm ml-dsa-65|ed25519] [--apply]
 //
 // Dry-run by default (prints what it WOULD write + the identity script). With
 // --apply it writes the safe pure-emitter files (never clobbering) and surfaces
@@ -37,7 +38,7 @@ const { harness, flags } = parseArgs(process.argv.slice(2));
 const substrateUrl = flags['substrate-url'] ?? process.env.SUBSTRATE_URL;
 if (!harness || !HARNESSES.includes(harness) || !substrateUrl) {
   process.stderr.write(
-    `usage: onboard <${HARNESSES.join('|')}> --substrate-url URL (or SUBSTRATE_URL) [--project X] [--host X] [--mcp-bin PATH] [--target-dir DIR] [--scope project|user] [--apply]\n`
+    `usage: onboard <${HARNESSES.join('|')}> --substrate-url URL (or SUBSTRATE_URL) [--project X] [--host X] [--mcp-bin PATH] [--target-dir DIR] [--scope project|user] [--algorithm ml-dsa-65|ed25519] [--apply]\n`
   );
   process.exit(1);
 }
@@ -47,7 +48,8 @@ const plan = onboard(harness, {
   project: flags.project ?? 'default',
   substrateUrl,
   ...(flags['mcp-bin'] ? { mcpBin: flags['mcp-bin'] } : {}),
-  ...(flags.scope ? { scope: flags.scope } : {})
+  ...(flags.scope ? { scope: flags.scope } : {}),
+  ...(flags.algorithm ? { algorithm: flags.algorithm } : {})
 });
 
 const ctx = { targetDir: flags['target-dir'] ?? process.cwd(), home: process.env.HOME ?? '~' };

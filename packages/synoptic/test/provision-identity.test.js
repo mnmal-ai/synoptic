@@ -208,6 +208,27 @@ describe('provisionIdentity', () => {
     expect(sw.commands.join('\n')).toContain(p.keyPath);
   });
 
+  it('rekey keygen prints the public key and the rekey step says to carry it', () => {
+    const p = provisionIdentity('cursor', { ...tmpOpts(), rekey: true });
+    expect(p.steps[0].commands.at(-1)).toBe(`cat ${p.pubPath}`);
+    const r = runKeygen(p);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('BEGIN PUBLIC KEY');
+    expect(p.steps[1].label).toMatch(/Save the public key PEM .* operator host/);
+    const first = provisionIdentity('cursor', OPTS).steps[0];
+    expect(first.commands.join('\n')).not.toContain('cat ');
+  });
+
+  it('a second same-algorithm rekey says the file exists and to move it aside', () => {
+    const p = provisionIdentity('cursor', { ...tmpOpts(), rekey: true });
+    expect(runKeygen(p).status).toBe(0);
+    const r = runKeygen(p);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('already exists; move it aside');
+    expect(r.stderr).toContain(p.keyPath);
+    expect(r.stderr).not.toContain('node:internal');
+  });
+
   it('rekey without a url relies on the operator SUBSTRATE_URL', () => {
     const rk = provisionIdentity('cursor', { ...OPTS, rekey: true }).steps[1];
     expect(rk.commands.join('\n')).not.toContain('--url');
@@ -229,7 +250,10 @@ describe('provisionIdentity', () => {
     expect(text).toContain('.claude/settings.local.json');
     expect(text).toContain('SUBSTRATE_AGENT_KEY_PATH');
     expect(text).toMatch(/whoami/);
-    expect(text).toMatch(/\/substrate\/v1\/whoami/);
+    expect(text).toMatch(/whoami tool in a restarted session/);
+    expect(text).toMatch(/a bare GET .* is anonymous/);
+    expect(text).toContain(`(by default ${p.previousKeyPath})`);
+    expect(text).toMatch(/Wherever this agent's SUBSTRATE_AGENT_KEY_PATH is set \(Claude Code:/);
     expect(text).toMatch(/locked out/);
   });
 
