@@ -3,7 +3,9 @@
 // Bun trusts through NODE_EXTRA_CA_CERTS. Skipped where bun or openssl is absent.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -128,5 +130,37 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}')).toMatchObject({ ok: true });
     expect(seen).toContain('POST /substrate/v1/query');
+  }, 40000);
+
+  it('Bun signs an ML-DSA-65 identity through node', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
+    const keyPath = join(dir, 'mldsa.key');
+    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    let bearer = '';
+    const server = createServer((req, res) => {
+      bearer = String(req.headers.authorization ?? '');
+      res.end('{}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    const child = spawn('bun', [join(HERE, 'bun-signer-smoke.mjs')], {
+      env: {
+        PATH: process.env.PATH ?? '',
+        HOME: process.env.HOME ?? '',
+        SUBSTRATE_URL: `http://127.0.0.1:${port}`,
+        SUBSTRATE_AGENT_KEY_PATH: keyPath,
+        SUBSTRATE_AGENT_KEY_ID: 'agent@example'
+      }
+    });
+    let stderr = '';
+    child.stderr.on('data', (b) => (stderr += b));
+    const status = await new Promise((r) => child.on('close', r));
+    server.close();
+    expect(status, stderr).toBe(0);
+    const [h, p, sig] = bearer.replace(/^Bearer /, '').split('.');
+    expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toMatchObject({ alg: 'ML-DSA-65' });
+    expect(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(
+      true
+    );
   }, 40000);
 });

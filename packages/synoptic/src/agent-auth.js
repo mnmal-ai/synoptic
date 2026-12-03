@@ -28,6 +28,7 @@
 // into `auditAuthority` so a broken key file is diagnosed as a broken key file
 // rather than as absent wiring. What is NOT acceptable is dropping it.
 
+import { spawnSync } from 'node:child_process';
 import { createPrivateKey, sign as cryptoSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { substrateFetch } from '@mnmal-ai/substrate/client';
@@ -78,6 +79,67 @@ function b64url(buf) {
 
 // JWT header alg for each supported key type.
 const ALG_BY_KEY_TYPE = { ed25519: 'EdDSA', 'ml-dsa-65': 'ML-DSA-65' };
+
+// Run as `node --input-type=module -e` for runtimes that cannot sign ML-DSA (Bun). Reads
+// { keyPath, kid, ns, capabilities, aud } as JSON on stdin and writes { jwt, exp } to stdout.
+// The key stays in its file. Any failure exits 1 with the reason and the OpenSSL version on stderr.
+const SIGNER_JS = `
+import { createPrivateKey, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+try {
+  const { keyPath, kid, ns, capabilities, aud } = JSON.parse(readFileSync(0, 'utf8'));
+  const key = createPrivateKey(readFileSync(keyPath, 'utf8'));
+  const alg = { ed25519: 'EdDSA', 'ml-dsa-65': 'ML-DSA-65' }[key.asymmetricKeyType];
+  if (alg === undefined) throw new Error('key type ' + key.asymmetricKeyType + ' is not ML-DSA-65 or EdDSA');
+  const b64url = (b) => Buffer.from(b).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + ${TTL_SECONDS};
+  const input = b64url(JSON.stringify({ alg, typ: 'JWT', kid })) + '.' +
+    b64url(JSON.stringify({ sub: kid, aud, iat: now, exp, ns, capabilities }));
+  process.stdout.write(JSON.stringify({ jwt: input + '.' + b64url(sign(null, Buffer.from(input), key)), exp }));
+} catch (err) {
+  process.stderr.write(String(err?.message ?? err) + ' (openssl ' + process.versions.openssl + ')');
+  process.exit(1);
+}
+`;
+
+const SIGNER_TIMEOUT_MS = 10000;
+const PROBE_AUDIENCE = 'http://localhost';
+const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+/**
+ * Mint through a `node` child. Returns `{ jwt, exp }`, or throws an Error saying what failed:
+ * a missing binary, a non-zero exit with the child's stderr, or stdout that is not a JWT.
+ */
+function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
+  const r = spawnSync(nodePath, ['--input-type=module', '-e', SIGNER_JS], {
+    input: JSON.stringify({ keyPath, kid, ns, capabilities, aud }),
+    encoding: 'utf8',
+    timeout: SIGNER_TIMEOUT_MS
+  });
+  if (r.error) {
+    throw new Error(
+      `cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`
+    );
+  }
+  if (r.status !== 0) {
+    throw new Error(
+      `signer child ${nodePath} failed with status ${r.status}: ${String(r.stderr ?? '')
+        .trim()
+        .slice(0, 300)}`
+    );
+  }
+  let out;
+  try {
+    out = JSON.parse(r.stdout);
+    const header = JSON.parse(Buffer.from(out.jwt.split('.')[0], 'base64url').toString('utf8'));
+    if (!JWT_SHAPE.test(out.jwt) || header.alg !== alg || !Number.isFinite(out.exp))
+      throw new Error();
+  } catch {
+    throw new Error(`signer child ${nodePath} wrote something other than a ${alg} JWT`);
+  }
+  return { jwt: out.jwt, exp: out.exp };
+}
 
 function mint(kid, key, alg, ns, capabilities, aud) {
   const now = Math.floor(Date.now() / 1000);
@@ -163,20 +225,35 @@ export function createAgentAuth(env, opts) {
     const missing = hasOptionsSeam ? `${envName} / ${optionName}` : envName;
     return misconfigured(`${missing} is not set`);
   }
-  let key;
+  let pem;
   try {
-    key = createPrivateKey(readFileSync(keyPath, 'utf8'));
+    pem = readFileSync(keyPath, 'utf8');
   } catch (err) {
     return misconfigured(`cannot load ${keyPath}: ${String(err?.message ?? err)}`);
   }
-  // The header alg comes from the key type. Any other key (RSA, EC) loads fine
-  // and then 401s every request, which the cold-start can only report as
-  // "substrate offline". Say what is actually wrong instead.
-  const alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
-  if (alg === undefined) {
-    return misconfigured(
-      `${keyPath} is a ${key.asymmetricKeyType ?? 'non-asymmetric'} key; agent tokens need an ML-DSA-65 or EdDSA key`
-    );
+  // In-process signing needs a key this runtime can load and sign with (Bun cannot do ML-DSA).
+  // `opts.signer` forces the choice for tests; unset, a failed probe selects the node child.
+  let key = null;
+  let alg;
+  let loadError;
+  try {
+    key = createPrivateKey(pem);
+    alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
+    // An undefined type is a runtime that cannot name the key, so the probe decides; a named
+    // type outside the table loads fine and then 401s every request.
+    if (alg === undefined && key.asymmetricKeyType !== undefined) {
+      return misconfigured(
+        `${keyPath} is a ${key.asymmetricKeyType} key; agent tokens need an ML-DSA-65 or EdDSA key`
+      );
+    }
+    if (opts.signer !== 'node') cryptoSign(null, Buffer.alloc(1), key);
+  } catch (err) {
+    loadError = err;
+  }
+  const useNode =
+    opts.signer === 'node' || (opts.signer !== 'in-process' && loadError !== undefined);
+  if (loadError !== undefined && !useNode) {
+    return misconfigured(`cannot load ${keyPath}: ${String(loadError?.message ?? loadError)}`);
   }
 
   // The claim is an OPT-IN, matching the substrate policy package's
@@ -219,6 +296,26 @@ export function createAgentAuth(env, opts) {
   // One token per audience: substrate refuses a token whose `aud` is not the
   // origin of the server it was sent to, and refuses one with no `aud` at all.
   const cached = new Map();
+  let mintFor = (aud) => mint(kid, key, alg, ns, capabilities, aud);
+  if (useNode) {
+    const nodePath = env.SUBSTRATE_NODE_PATH || 'node';
+    // A runtime that cannot name the key's type is one that cannot load ML-DSA, so that is the alg.
+    const nodeAlg = alg ?? 'ML-DSA-65';
+    mintFor = (aud) => mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+    // Mint once now so a broken child surfaces as `warning`, not as a silent anonymous read later.
+    let defaultAud = null;
+    try {
+      defaultAud = audienceOf(env.SUBSTRATE_URL);
+    } catch {
+      /* no usable default audience: a probe audience still exercises the child, and is discarded */
+    }
+    try {
+      const first = mintFor(defaultAud ?? PROBE_AUDIENCE);
+      if (defaultAud !== null) cached.set(defaultAud, first);
+    } catch (err) {
+      return misconfigured(String(err?.message ?? err));
+    }
+  }
   return {
     /** @param {string|URL|Request} [url] The request URL; its origin is the token's `aud`. */
     getAuthHeader: (url = env.SUBSTRATE_URL) => {
@@ -226,7 +323,11 @@ export function createAgentAuth(env, opts) {
       const now = Math.floor(Date.now() / 1000);
       let entry = cached.get(aud);
       if (entry === undefined || entry.exp - REFRESH_SKEW <= now) {
-        entry = mint(kid, key, alg, ns, capabilities, aud);
+        try {
+          entry = mintFor(aud);
+        } catch {
+          return null; // a failed refresh is anonymous, never a throw
+        }
         cached.set(aud, entry);
       }
       return `Bearer ${entry.jwt}`;
