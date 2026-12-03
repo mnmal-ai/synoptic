@@ -133,16 +133,17 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
   }, 40000);
 
   it('Bun signs an ML-DSA-65 identity, through node when it cannot in-process', async () => {
-    // Bun before 1.4 cannot sign ML-DSA, so the node child runs; Bun 1.4 and later signs itself.
+    // A Bun that cannot load, sign with or name an ML-DSA key (before 1.4) takes the node child; Bun 1.4 and later signs itself.
+    // `bun -e` exits 0 on a thrown error, so the probe reports through stdout.
     const probe = spawnSync(
       'bun',
       [
         '-e',
-        "const c=require('node:crypto');const k=c.generateKeyPairSync('ml-dsa-65').privateKey;c.sign(null,Buffer.from('x'),c.createPrivateKey(k.export({type:'pkcs8',format:'pem'})))"
+        "try{const c=require('node:crypto');const k=c.generateKeyPairSync('ml-dsa-65').privateKey;const l=c.createPrivateKey(k.export({type:'pkcs8',format:'pem'}));c.sign(null,Buffer.from('x'),l);if(l.asymmetricKeyType==='ml-dsa-65')console.log('can-sign')}catch{}"
       ],
-      { stdio: 'ignore' }
+      { encoding: 'utf8' }
     );
-    const bunSigns = probe.status === 0;
+    const bunSigns = probe.stdout.trim() === 'can-sign';
     const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
     const keyPath = join(dir, 'mldsa.key');
     writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
