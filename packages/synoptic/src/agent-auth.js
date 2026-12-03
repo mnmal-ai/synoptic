@@ -121,7 +121,7 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
     throw new Error(`signer child ${nodePath} timed out after ${SIGNER_TIMEOUT_MS / 1000} s`);
   }
   // A child that exits before reading stdin yields EPIPE; its status and stderr below say why.
-  if (r.error && !(r.error.code === 'EPIPE' && r.status !== null)) {
+  if (r.error && !(r.error.code === 'EPIPE' && (r.status !== null || r.signal !== null))) {
     throw new Error(
       `cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`
     );
