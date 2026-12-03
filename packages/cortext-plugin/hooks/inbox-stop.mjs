@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -342,11 +343,77 @@ function claimList(raw) {
 function b64url(buf) {
 	return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function mint(kid, key, ns, capabilities, aud) {
+const ALG_BY_KEY_TYPE = {
+	ed25519: "EdDSA",
+	"ml-dsa-65": "ML-DSA-65"
+};
+const SIGNER_JS = `
+import { createPrivateKey, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+try {
+  const { keyPath, kid, ns, capabilities, aud } = JSON.parse(readFileSync(0, 'utf8'));
+  const key = createPrivateKey(readFileSync(keyPath, 'utf8'));
+  const alg = { ed25519: 'EdDSA', 'ml-dsa-65': 'ML-DSA-65' }[key.asymmetricKeyType];
+  if (alg === undefined) throw new Error('key type ' + key.asymmetricKeyType + ' is not ML-DSA-65 or EdDSA');
+  const b64url = (b) => Buffer.from(b).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + ${TTL_SECONDS};
+  const input = b64url(JSON.stringify({ alg, typ: 'JWT', kid })) + '.' +
+    b64url(JSON.stringify({ sub: kid, aud, iat: now, exp, ns, capabilities }));
+  process.stdout.write(JSON.stringify({ jwt: input + '.' + b64url(sign(null, Buffer.from(input), key)), exp }));
+} catch (err) {
+  process.stderr.write(String(err?.message ?? err) + ' (openssl ' + process.versions.openssl + ')');
+  process.exit(1);
+}
+`;
+const SIGNER_TIMEOUT_MS = 1e4;
+const PROBE_AUDIENCE = "http://localhost";
+const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+/**
+* Mint through a `node` child. Returns `{ jwt, exp }`, or throws an Error saying what failed:
+* a missing binary, a non-zero exit with the child's stderr, or stdout that is not a JWT.
+*/
+function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
+	const r = spawnSync(nodePath, [
+		"--input-type=module",
+		"-e",
+		SIGNER_JS
+	], {
+		input: JSON.stringify({
+			keyPath,
+			kid,
+			ns,
+			capabilities,
+			aud
+		}),
+		encoding: "utf8",
+		timeout: SIGNER_TIMEOUT_MS
+	});
+	if (r.error?.code === "ETIMEDOUT") throw new Error(`signer child ${nodePath} timed out after ${SIGNER_TIMEOUT_MS / 1e3} s`);
+	if (r.error && !(r.error.code === "EPIPE" && (r.status !== null || r.signal !== null))) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
+	if (r.status !== 0) {
+		const how = r.status === null ? `was killed by ${r.signal}` : `failed with status ${r.status}`;
+		throw new Error(`signer child ${nodePath} ${how}: ${String(r.stderr ?? "").trim().slice(0, 300)} (ML-DSA-65 needs a node with OpenSSL >= 3.5; set SUBSTRATE_NODE_PATH)`);
+	}
+	let out;
+	try {
+		out = JSON.parse(r.stdout);
+		const header = JSON.parse(Buffer.from(out.jwt.split(".")[0], "base64url").toString("utf8"));
+		if (!JWT_SHAPE.test(out.jwt) || header.alg !== alg || !Number.isFinite(out.exp)) throw new Error();
+	} catch {
+		throw new Error(`signer child ${nodePath} wrote something other than a ${alg} JWT`);
+	}
+	return {
+		jwt: out.jwt,
+		exp: out.exp
+	};
+}
+const nodeTokens = /* @__PURE__ */ new Map();
+function mint(kid, key, alg, ns, capabilities, aud) {
 	const now = Math.floor(Date.now() / 1e3);
 	const exp = now + TTL_SECONDS;
 	const signingInput = `${b64url(Buffer.from(JSON.stringify({
-		alg: "EdDSA",
+		alg,
 		typ: "JWT",
 		kid
 	}), "utf8"))}.${b64url(Buffer.from(JSON.stringify({
@@ -419,17 +486,62 @@ function createAgentAuth(env, opts) {
 		const [envName, optionName] = hasKey ? ["SUBSTRATE_AGENT_KEY_ID", "options.kid"] : ["SUBSTRATE_AGENT_KEY_PATH", "options.key"];
 		return misconfigured(`${hasOptionsSeam ? `${envName} / ${optionName}` : envName} is not set`);
 	}
-	let key;
+	let pem;
 	try {
-		key = createPrivateKey(readFileSync(keyPath, "utf8"));
+		pem = readFileSync(keyPath, "utf8");
 	} catch (err) {
 		return misconfigured(`cannot load ${keyPath}: ${String(err?.message ?? err)}`);
 	}
-	if (key.asymmetricKeyType !== "ed25519") return misconfigured(`${keyPath} is a ${key.asymmetricKeyType ?? "non-asymmetric"} key; agent tokens are EdDSA and need an ed25519 key`);
+	let key = null;
+	let alg;
+	let loadError;
+	try {
+		key = createPrivateKey(pem);
+		alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
+		if (alg === void 0 && key.asymmetricKeyType !== void 0) return misconfigured(`${keyPath} is a ${key.asymmetricKeyType} key; agent tokens need an ML-DSA-65 or EdDSA key`);
+		if (opts.signer !== "node") {
+			sign(null, Buffer.alloc(1), key);
+			if (alg === void 0) throw new Error("this runtime reports no type for the key");
+		}
+	} catch (err) {
+		loadError = err;
+	}
+	const useNode = opts.signer === "node" || opts.signer !== "in-process" && loadError !== void 0;
+	if (loadError !== void 0 && !useNode) return misconfigured(`cannot load ${keyPath}: ${String(loadError?.message ?? loadError)}`);
 	const capabilities = opts.capabilities ?? claimList(env.SUBSTRATE_AGENT_CAPABILITIES) ?? DEFAULT_CAPABILITIES;
 	const ns = opts.namespaces ?? claimList(env.SYNOPTIC_AGENT_NAMESPACES) ?? DEFAULT_NAMESPACES;
 	if (capabilities.includes("*")) return misconfigured(`capabilities cannot be claimed as '*' — the capability gates do a bare \`includes\` with no wildcard branch, so a wildcard claim is refused everything. Enumerate them instead, e.g. SUBSTRATE_AGENT_CAPABILITIES=${DEFAULT_CAPABILITIES.join(",")}`);
 	const cached = /* @__PURE__ */ new Map();
+	let mintFor = (aud) => mint(kid, key, alg, ns, capabilities, aud);
+	if (useNode) {
+		const nodePath = env.SUBSTRATE_NODE_PATH || "node";
+		const nodeAlg = alg ?? "ML-DSA-65";
+		mintFor = (aud) => {
+			const k = JSON.stringify([
+				nodePath,
+				keyPath,
+				kid,
+				ns,
+				capabilities,
+				aud
+			]);
+			const hit = nodeTokens.get(k);
+			if (hit !== void 0 && hit.exp - REFRESH_SKEW > Math.floor(Date.now() / 1e3)) return hit;
+			const fresh = mintViaNode(nodePath, keyPath, nodeAlg, kid, ns, capabilities, aud);
+			nodeTokens.set(k, fresh);
+			return fresh;
+		};
+		let defaultAud = null;
+		try {
+			defaultAud = audienceOf(env.SUBSTRATE_URL);
+		} catch {}
+		try {
+			const first = mintFor(defaultAud ?? PROBE_AUDIENCE);
+			if (defaultAud !== null) cached.set(defaultAud, first);
+		} catch (err) {
+			return misconfigured(`cannot sign with ${keyPath}${loadError === void 0 ? "" : ` (in-process: ${String(loadError?.message ?? loadError)})`}: ${String(err?.message ?? err)}`);
+		}
+	}
 	return {
 		/** @param {string|URL|Request} [url] The request URL; its origin is the token's `aud`. */
 		getAuthHeader: (url = env.SUBSTRATE_URL) => {
@@ -437,7 +549,11 @@ function createAgentAuth(env, opts) {
 			const now = Math.floor(Date.now() / 1e3);
 			let entry = cached.get(aud);
 			if (entry === void 0 || entry.exp - REFRESH_SKEW <= now) {
-				entry = mint(kid, key, ns, capabilities, aud);
+				try {
+					entry = mintFor(aud);
+				} catch {
+					return null;
+				}
 				cached.set(aud, entry);
 			}
 			return `Bearer ${entry.jwt}`;

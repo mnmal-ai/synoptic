@@ -174,7 +174,7 @@ describe('classifySurfaceChange — breaking', () => {
     const r = classifySurfaceChange(
       base(),
       withTodo((s) => {
-        delete s.types.Todo!['notes'];
+        delete s.types.Todo!.notes;
       })
     );
     expect(r.class).toBe('major');
@@ -259,7 +259,7 @@ describe('classifySurfaceChange — breaking', () => {
     const r = classifySurfaceChange(
       base(),
       withTodo((s) => {
-        delete s.types.Todo!['notes'];
+        delete s.types.Todo!.notes;
         s.types.Todo!.status!.enum = ['open'];
       })
     );

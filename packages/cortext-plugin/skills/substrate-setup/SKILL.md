@@ -438,8 +438,8 @@ redeemed. Go on to 7.5 and 7.6.
 
 #### 7.4b — generate and register (operator on the server box)
 
-This generates an Ed25519 keypair and registers its public key with your
-Substrate, an operator action.
+This generates an ML-DSA-65 keypair (set `KEY_ALG=ed25519` for an Ed25519 one) and registers its public key with your
+Substrate, an operator action. **Upgrade first.** Before anything else, upgrade this host's own `@mnmal-ai/substrate` (the MCP server this skin launches) and the server to the first `@mnmal-ai/substrate` release with ML-DSA-65 support. Older versions sign an ML-DSA-65 key as EdDSA, so every MCP call (including the `whoami` the switch step relies on) gets a 401, and registering a new ML-DSA-65 identity against an older server fails. Release synoptic only after substrate.
 
 **Treat generate → register → restart as ONE unit.** A generated-but-
 unregistered key is strictly worse than no key: with no key the MCP server reads
@@ -457,7 +457,7 @@ if [ ! -f "$KEYFILE" ]; then
     const { generateKeyPairSync } = require("node:crypto");
     const { writeFileSync } = require("node:fs");
     const file = process.argv.at(-1);
-    const pair = generateKeyPairSync("ed25519", {
+    const pair = generateKeyPairSync(process.env.KEY_ALG || "ml-dsa-65", {
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
       publicKeyEncoding: { type: "spki", format: "pem" }
     });
@@ -493,6 +493,15 @@ Substitute `<ns>` for the coordinator namespace in use (`cortext` by default,
 or whatever `SUBSTRATE_NAMESPACE` names), exactly as elsewhere in this document. Pass a
 wider grant only if the agent genuinely reads more namespaces, and pass
 `--ns '*'` only as a deliberate, stated choice — never as a shortcut.
+
+
+**Re-keying an existing identity** (Ed25519 to ML-DSA-65; needs a Substrate server with ML-DSA-65 support). **Upgrade first.** Before anything else, upgrade this host's own `@mnmal-ai/substrate` (the MCP server this skin launches) and the server to the first `@mnmal-ai/substrate` release with ML-DSA-65 support. Older versions sign an ML-DSA-65 key as EdDSA, so every MCP call (including the `whoami` the switch step relies on) gets a 401, and registering a new ML-DSA-65 identity against an older server fails. Release synoptic only after substrate. Use `provisionIdentity` with `rekey: true`; it plans three steps, in this order:
+
+1. `keygen` on the key holder's host: writes `<keyDir>/<kid>.ml-dsa-65.key` and `.pub` beside the old key, and prints the public key PEM. Save that PEM to a file on the operator's host: the next step's `--pubkey` is a path there.
+2. `rekey`, run by the operator, with `--pubkey` pointing at the saved PEM: `substrate-admin rekey "<kid>" --pubkey <pub> [--url 'https://substrate.example.com']`. It goes over HTTP with the admin credential and the registry refreshes live, with no restart.
+3. `switch`: set `SUBSTRATE_AGENT_KEY_PATH` to the new key wherever this agent's value is set (Claude Code: `.claude/settings.local.json`), restart sessions, confirm the `whoami` tool in a restarted session returns the kid (a bare GET of `/substrate/v1/whoami` is anonymous), and only then delete the old key.
+
+To keep Ed25519, pass `algorithm: 'ed25519'` to `provisionIdentity`.
 
 If `substrate-admin` is absent or prints `unknown command: register`, do NOT fail
 the setup — print the two commands **including the flags** for the operator to

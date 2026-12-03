@@ -6,10 +6,10 @@
 // session, but a configured-and-broken key must not silently degrade either.
 
 import { verify as cryptoVerify, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentAuth, makeSignedFetch } from '../src/agent-auth.js';
 
 const URL_ = 'https://substrate.test:3100/substrate/v1/query';
@@ -412,5 +412,187 @@ describe('key type', () => {
     });
     expect(auth.getAuthHeader(URL_)).toBeNull();
     expect(auth.warning).toContain('is a rsa key');
+    expect(auth.warning).toContain(keyPath);
+    expect(auth.warning).toContain('ML-DSA-65 or EdDSA');
+  });
+
+  it('signs ML-DSA-65 tokens from an ML-DSA key', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
+    const dir = mkdtempSync(join(tmpdir(), 'synoptic-auth-mldsa-'));
+    const keyPath = join(dir, 'agent.key');
+    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const auth = createAgentAuth({
+      SUBSTRATE_AGENT_KEY_ID: 'a@h',
+      SUBSTRATE_AGENT_KEY_PATH: keyPath
+    });
+    expect(auth.warning).toBeNull();
+    const { header, signingInput, signature } = decodeJwt(auth.getAuthHeader(URL_));
+    expect(header.alg).toBe('ML-DSA-65');
+    expect(cryptoVerify(null, Buffer.from(signingInput, 'utf8'), publicKey, signature)).toBe(true);
+  });
+});
+
+describe('node signer', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'synoptic-auth-node-'));
+  const mldsa = generateKeyPairSync('ml-dsa-65');
+  const pem = mldsa.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const keyAt = (name) => {
+    const p = join(dir, name);
+    writeFileSync(p, pem);
+    return p;
+  };
+  const envFor = (keyPath, extra = {}) => ({
+    SUBSTRATE_AGENT_KEY_ID: 'a@h',
+    SUBSTRATE_AGENT_KEY_PATH: keyPath,
+    SUBSTRATE_URL: 'https://substrate.test:3100',
+    ...extra
+  });
+  const script = (name, body) => {
+    const p = join(dir, name);
+    writeFileSync(p, `#!/bin/sh\n${body}\n`);
+    chmodSync(p, 0o755);
+    return p;
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('mints the same claims as in-process, and the signature verifies', () => {
+    const keyPath = keyAt('agent.key');
+    const inProc = createAgentAuth(envFor(keyPath), { signer: 'in-process' });
+    const viaNode = createAgentAuth(envFor(keyPath), { signer: 'node' });
+    expect(viaNode.warning).toBeNull();
+    const a = decodeJwt(inProc.getAuthHeader(URL_));
+    const b = decodeJwt(viaNode.getAuthHeader(URL_));
+    expect(b.header).toEqual(a.header);
+    const { iat, exp, ...rest } = b.payload;
+    const { iat: _i, exp: _e, ...restA } = a.payload;
+    expect(rest).toEqual(restA);
+    expect(exp - iat).toBe(3600);
+    expect(
+      cryptoVerify(null, Buffer.from(b.signingInput, 'utf8'), mldsa.publicKey, b.signature)
+    ).toBe(true);
+  });
+
+  it('no node binary is a warning naming SUBSTRATE_NODE_PATH', () => {
+    const auth = createAgentAuth(
+      envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: '/nonexistent/node' }),
+      { signer: 'node' }
+    );
+    expect(auth.warning).toContain('SUBSTRATE_NODE_PATH');
+    expect(auth.warning).toContain('/nonexistent/node');
+    expect(auth.getAuthHeader(URL_)).toBeNull();
+  });
+
+  it('a child failure is a warning carrying its stderr', () => {
+    const bad = script('bad-node', 'echo "OpenSSL 3.0.13" >&2; exit 1');
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: bad }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain(bad);
+    expect(auth.warning).toContain('OpenSSL 3.0.13');
+    expect(auth.warning).toMatch(/status 1/);
+    expect(auth.getAuthHeader(URL_)).toBeNull();
+  });
+
+  it('a child that exits without reading stdin still reports its status and stderr', () => {
+    const bad = script('early-exit-node', 'exec 0<&-; echo "early-exit marker" >&2; exit 3');
+    // An oversized request overflows the pipe buffer, so the write blocks until the child's stdin closes and hits EPIPE.
+    const auth = createAgentAuth(
+      envFor(keyAt('agent.key'), {
+        SUBSTRATE_NODE_PATH: bad,
+        SUBSTRATE_AGENT_KEY_ID: 'k'.repeat(500000)
+      }),
+      { signer: 'node' }
+    );
+    expect(auth.warning).toMatch(/status 3/);
+    expect(auth.warning).toContain('early-exit marker');
+    expect(auth.warning).not.toContain('cannot run node');
+  });
+
+  it('a key path with spaces and quotes signs', () => {
+    const odd = join(dir, `a b'c"d`);
+    writeFileSync(odd, pem);
+    const auth = createAgentAuth(envFor(odd), { signer: 'node' });
+    expect(auth.warning).toBeNull();
+    expect(decodeJwt(auth.getAuthHeader(URL_)).header.alg).toBe('ML-DSA-65');
+  });
+
+  it('stdout that is not a JWT is a warning, even on exit 0', () => {
+    const junk = script(
+      'junk-node',
+      'cat >/dev/null; echo \'{"jwt":"not-a-jwt","exp":9999999999}\''
+    );
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: junk }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain('agent identity misconfigured');
+    expect(auth.getAuthHeader(URL_)).toBeNull();
+  });
+
+  it('refuses an RSA key before spawning the child', () => {
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+    const p = join(dir, 'rsa.key');
+    writeFileSync(p, rsa.export({ type: 'pkcs8', format: 'pem' }));
+    const auth = createAgentAuth(envFor(p), { signer: 'node' });
+    expect(auth.warning).toContain('ML-DSA-65 or EdDSA');
+  });
+
+  it('a child failure names the key path, the remedy and the status', () => {
+    const bad = script('hint-node', 'echo "boom" >&2; exit 1');
+    const keyPath = keyAt('agent.key');
+    const auth = createAgentAuth(envFor(keyPath, { SUBSTRATE_NODE_PATH: bad }), { signer: 'node' });
+    expect(auth.warning).toContain(`cannot sign with ${keyPath}`);
+    expect(auth.warning).toContain('OpenSSL >= 3.5');
+    expect(auth.warning).toContain('SUBSTRATE_NODE_PATH');
+  });
+
+  it('a child that outlives the timeout says it timed out', () => {
+    const slow = script('slow-node', 'exec sleep 30');
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: slow }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain('timed out after 10 s');
+    expect(auth.warning).not.toContain('cannot run node');
+  }, 20000);
+
+  it('a child killed by a signal names the signal', () => {
+    const killed = script('killed-node', 'kill -9 $$');
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: killed }), {
+      signer: 'node'
+    });
+    expect(auth.warning).toContain('SIGKILL');
+    expect(auth.warning).not.toContain('status null');
+  });
+
+  it('a second construction with the same identity reuses the child token', () => {
+    const count = join(dir, 'cache-spawns');
+    writeFileSync(count, '');
+    const wrap = script('cache-node', `echo x >> '${count}'\nexec '${process.execPath}' "$@"`);
+    const keyPath = keyAt('cache.key');
+    const env = envFor(keyPath, { SUBSTRATE_NODE_PATH: wrap });
+    const first = createAgentAuth(env, { signer: 'node' });
+    const second = createAgentAuth(env, { signer: 'node' });
+    const spawns = () => readFileSync(count, 'utf8').split('\n').filter(Boolean).length;
+    expect(spawns()).toBe(1);
+    expect(second.getAuthHeader(URL_)).toBe(first.getAuthHeader(URL_));
+    expect(spawns()).toBe(1);
+  });
+
+  it('refreshes through the child once per audience per token lifetime', () => {
+    const count = join(dir, 'spawns');
+    writeFileSync(count, '');
+    const wrap = script('count-node', `echo x >> '${count}'\nexec '${process.execPath}' "$@"`);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.now(); // the child signs with the real clock, so stay near it
+    const auth = createAgentAuth(envFor(keyAt('agent.key'), { SUBSTRATE_NODE_PATH: wrap }), {
+      signer: 'node'
+    });
+    const spawns = () => readFileSync(count, 'utf8').split('\n').filter(Boolean).length;
+    expect(spawns()).toBe(1); // creation mints the default audience once
+    auth.getAuthHeader(URL_);
+    auth.getAuthHeader(URL_);
+    expect(spawns()).toBe(1);
+    vi.setSystemTime(t0 + 3541_000); // past exp - 60
+    auth.getAuthHeader(URL_);
+    expect(spawns()).toBe(2);
   });
 });

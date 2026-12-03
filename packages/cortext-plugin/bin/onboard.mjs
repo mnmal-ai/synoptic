@@ -493,11 +493,13 @@ function expandHome(p) {
 	if (p.startsWith("~/")) return `${homedir()}/${p.slice(2)}`;
 	return p;
 }
-const KEYGEN_JS = "const [key, pub] = process.argv.slice(-2);const pair = require(\"node:crypto\").generateKeyPairSync(\"ed25519\", {privateKeyEncoding: { type: \"pkcs8\", format: \"pem\" },publicKeyEncoding: { type: \"spki\", format: \"pem\" } });const { writeFileSync } = require(\"node:fs\");writeFileSync(key, pair.privateKey, { mode: 0o600, flag: \"wx\" });writeFileSync(pub, pair.publicKey);";
+const KEYGEN_JS = "const [alg, key, pub] = process.argv.slice(-3);const { generateKeyPairSync } = require(\"node:crypto\");let pair;try { pair = generateKeyPairSync(alg, {privateKeyEncoding: { type: \"pkcs8\", format: \"pem\" },publicKeyEncoding: { type: \"spki\", format: \"pem\" } }); }catch (e) { console.error(\"keygen \" + alg + \" failed on OpenSSL \" + process.versions.openssl + \"; pass algorithm: ed25519 (or --algorithm ed25519)\"); process.exit(1); }const { writeFileSync } = require(\"node:fs\");let path = key;try { writeFileSync(key, pair.privateKey, { mode: 0o600, flag: \"wx\" }); path = pub; writeFileSync(pub, pair.publicKey, { flag: \"wx\" }); }catch (e) { console.error(e.code === \"EEXIST\" ? path + \" already exists; move it aside and rerun\" : String(e.message)); process.exit(1); }";
+const ALGORITHMS = ["ml-dsa-65", "ed25519"];
 /**
 * @param {string} agent  short agent label, e.g. 'cursor', 'gemini', 'codex'
 * @param {{ host?: string, project?: string, keyDir?: string, runtimeEnv?: string, store?: string,
-*           namespace?: string, namespaces?: ReadonlyArray<string>, caps?: ReadonlyArray<string> }} [opts]
+*           namespace?: string, namespaces?: ReadonlyArray<string>, caps?: ReadonlyArray<string>,
+*           algorithm?: 'ml-dsa-65' | 'ed25519', rekey?: boolean, url?: string }} [opts]
 * @returns {{ agent: string, host: string, kid: string, keyPath: string, pubPath: string,
 *            namespaces: ReadonlyArray<string>, caps: ReadonlyArray<string>,
 *            steps: Array<{ id: string, label: string, privileged: boolean, commands: string[] }> }}
@@ -509,14 +511,57 @@ function provisionIdentity(agent, opts = {}) {
 	const adminBin = opts.adminBin ?? `${dirname(runtimeEnv)}/node_modules/.bin/substrate-admin`;
 	const store = opts.store ?? "${SUBSTRATE_DATABASE_URL}";
 	const kid = opts.project ? `${agent}-${opts.project}@${host}` : `${agent}@${host}`;
-	const keyPath = `${keyDir}/${kid}.key`;
-	const pubPath = `${keyDir}/${kid}.pub`;
+	const algorithm = opts.algorithm ?? "ml-dsa-65";
+	if (!ALGORITHMS.includes(algorithm)) throw new Error(`provisionIdentity: algorithm must be one of ${ALGORITHMS.join(", ")} (got '${algorithm}')`);
+	const stem = opts.rekey ? `${keyDir}/${kid}.${algorithm}` : `${keyDir}/${kid}`;
+	const previousKeyPath = `${keyDir}/${kid}.key`;
+	const keyPath = `${stem}.key`;
+	const pubPath = `${stem}.pub`;
 	const namespace = opts.namespace ?? "cortext";
 	const namespaces = opts.namespaces ?? [namespace, "recall"];
 	const caps = opts.caps ?? ["read", "mutate"];
 	for (const [name, list] of [["namespaces", namespaces], ["caps", caps]]) if (!Array.isArray(list) || list.length === 0) throw new Error(`provisionIdentity: '${name}' must be a non-empty array — omitting it on the substrate-admin command line grants \`*\`, so there is no safe empty value`);
 	const nsCsv = namespaces.join(",");
 	const capsCsv = caps.join(",");
+	const keygen = {
+		id: "keygen",
+		label: `Generate the ${algorithm} keypair (local, private key stays on this box)`,
+		privileged: false,
+		commands: [
+			`mkdir -p ${keyDir} && chmod 700 ${keyDir}`,
+			`node -e '${KEYGEN_JS}' ${algorithm} ${keyPath} ${pubPath}`,
+			...opts.rekey ? [`cat ${pubPath}`] : []
+		]
+	};
+	if (opts.rekey) return {
+		agent,
+		host,
+		kid,
+		keyPath,
+		pubPath,
+		previousKeyPath,
+		namespaces,
+		caps,
+		steps: [
+			keygen,
+			{
+				id: "rekey",
+				label: "Re-key over HTTP with the operator admin credential against the running server (the registry refreshes live; no restart). Save the public key PEM that keygen printed to a file on the operator host and pass that path as --pubkey",
+				privileged: true,
+				commands: [`${adminBin} rekey "${kid}" --pubkey ${pubPath}${opts.url ? ` --url '${opts.url.replaceAll("'", "'\\''")}'` : ""}`]
+			},
+			{
+				id: "switch",
+				label: `Run promptly after rekey: the old key stops verifying once rekey succeeds, so this agent's sessions are locked out until this is done. Wherever this agent's SUBSTRATE_AGENT_KEY_PATH is set (Claude Code: .claude/settings.local.json), set it to ${keyPath}, replacing the current value (by default ${previousKeyPath}), then restart the sessions. Confirm with the whoami tool in a restarted session (a signed request; a bare GET of /substrate/v1/whoami is anonymous): it must return ${kid}. Delete the old key by hand only after that.`,
+				privileged: false,
+				commands: [
+					"# Set SUBSTRATE_AGENT_KEY_PATH to the new key where this agent sets it (Claude Code: .claude/settings.local.json)",
+					`echo "new key: ${keyPath}"`,
+					`echo "old key (delete only after whoami returns ${kid}): ${previousKeyPath}"`
+				]
+			}
+		]
+	};
 	return {
 		agent,
 		host,
@@ -526,12 +571,7 @@ function provisionIdentity(agent, opts = {}) {
 		namespaces,
 		caps,
 		steps: [
-			{
-				id: "keygen",
-				label: "Generate the Ed25519 keypair (local, private key stays on this box)",
-				privileged: false,
-				commands: [`mkdir -p ${keyDir} && chmod 700 ${keyDir}`, `node -e '${KEYGEN_JS}' ${keyPath} ${pubPath}`]
-			},
+			keygen,
 			{
 				id: "register",
 				label: `Register the PUBLIC key as a _system/Key (admin → the store), granting ${capsCsv} on namespaces: ${nsCsv}`,
@@ -565,7 +605,8 @@ function onboard(harness, opts = {}) {
 	const identity = provisionIdentity(agent, {
 		namespaces: capability.namespaces,
 		...opts.host !== void 0 ? { host: opts.host } : {},
-		...opts.keyDir !== void 0 ? { keyDir: opts.keyDir } : {}
+		...opts.keyDir !== void 0 ? { keyDir: opts.keyDir } : {},
+		...opts.algorithm !== void 0 ? { algorithm: opts.algorithm } : {}
 	});
 	const scope = opts.scope ?? (harness === "muse" ? "user" : void 0);
 	const mcp = wireMCP(harness, {
@@ -619,7 +660,7 @@ function parseArgs(argv) {
 const { harness, flags } = parseArgs(process.argv.slice(2));
 const substrateUrl = flags["substrate-url"] ?? process.env.SUBSTRATE_URL;
 if (!harness || !HARNESSES.includes(harness) || !substrateUrl) {
-	process.stderr.write(`usage: onboard <${HARNESSES.join("|")}> --substrate-url URL (or SUBSTRATE_URL) [--project X] [--host X] [--mcp-bin PATH] [--target-dir DIR] [--scope project|user] [--apply]\n`);
+	process.stderr.write(`usage: onboard <${HARNESSES.join("|")}> --substrate-url URL (or SUBSTRATE_URL) [--project X] [--host X] [--mcp-bin PATH] [--target-dir DIR] [--scope project|user] [--algorithm ml-dsa-65|ed25519] [--apply]\n`);
 	process.exit(1);
 }
 const plan = onboard(harness, {
@@ -627,7 +668,8 @@ const plan = onboard(harness, {
 	project: flags.project ?? "default",
 	substrateUrl,
 	...flags["mcp-bin"] ? { mcpBin: flags["mcp-bin"] } : {},
-	...flags.scope ? { scope: flags.scope } : {}
+	...flags.scope ? { scope: flags.scope } : {},
+	...flags.algorithm ? { algorithm: flags.algorithm } : {}
 });
 const ctx = {
 	targetDir: flags["target-dir"] ?? process.cwd(),
