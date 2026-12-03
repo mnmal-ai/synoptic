@@ -89,7 +89,7 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
 		timeout: SIGNER_TIMEOUT_MS
 	});
 	if (r.error?.code === "ETIMEDOUT") throw new Error(`signer child ${nodePath} timed out after ${SIGNER_TIMEOUT_MS / 1e3} s`);
-	if (r.error && !(r.error.code === "EPIPE" && r.status !== null)) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
+	if (r.error && !(r.error.code === "EPIPE" && (r.status !== null || r.signal !== null))) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
 	if (r.status !== 0) {
 		const how = r.status === null ? `was killed by ${r.signal}` : `failed with status ${r.status}`;
 		throw new Error(`signer child ${nodePath} ${how}: ${String(r.stderr ?? "").trim().slice(0, 300)} (ML-DSA-65 needs a node with OpenSSL >= 3.5; set SUBSTRATE_NODE_PATH)`);
