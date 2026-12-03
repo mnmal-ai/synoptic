@@ -103,3 +103,23 @@ test('a REAL key produces no warning on either stream, from any entry', async ()
     assert.doesNotMatch(stdout, /misconfigured/, entry);
   }
 });
+
+test('an ML-DSA key raises no hook warning', async () => {
+  // The Codex launcher throws on ANY warning, so a refused key would stop it.
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { privateKey } = generateKeyPairSync('ml-dsa-65');
+  const dir = mkdtempSync(join(tmpdir(), 'synoptic-hookwarn-mldsa-'));
+  const keyPath = join(dir, 'agent.key');
+  writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+
+  const env = { SUBSTRATE_AGENT_KEY_PATH: keyPath, SUBSTRATE_AGENT_KEY_ID: 'k@h' };
+  for (const [entry, input] of [
+    ['inbox-stop-entry.js', '{"hook_event_name":"Stop"}'],
+    ['inbox-prompt-entry.js', ''],
+    ['entry.js', '{}']
+  ]) {
+    const { stdout, stderr } = await spawnEntry(entry, env, input);
+    assert.doesNotMatch(stderr, /misconfigured/, entry);
+    assert.doesNotMatch(stdout, /misconfigured/, entry);
+  }
+});

@@ -1,7 +1,7 @@
 // Agent-identity signing for the cold-start hook. JS port of substrate's apps/substrate/src/mcp/agent-jwt.ts — same env vars
-// (SUBSTRATE_AGENT_KEY_PATH = path to an Ed25519 private PEM, SUBSTRATE_AGENT_KEY_ID =
-// registry key id), same claim shape the stack's verifier requires (EdDSA
-// header with kid; payload with sub, iat, exp, an EXPLICIT ns claim — a
+// (SUBSTRATE_AGENT_KEY_PATH = path to an Ed25519 or ML-DSA-65 private PEM, SUBSTRATE_AGENT_KEY_ID =
+// registry key id), same claim shape the stack's verifier requires (header alg
+// taken from the key type, EdDSA or ML-DSA-65, with kid; payload with sub, iat, exp, an EXPLICIT ns claim — a
 // verify-time invariant for Ed25519 tokens — and capabilities).
 //
 // One deliberate divergence from the MCP version: the MCP server FAILS LOUD
@@ -76,10 +76,13 @@ function b64url(buf) {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function mint(kid, key, ns, capabilities, aud) {
+// JWT header alg for each supported key type.
+const ALG_BY_KEY_TYPE = { ed25519: 'EdDSA', 'ml-dsa-65': 'ML-DSA-65' };
+
+function mint(kid, key, alg, ns, capabilities, aud) {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + TTL_SECONDS;
-  const header = b64url(Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid }), 'utf8'));
+  const header = b64url(Buffer.from(JSON.stringify({ alg, typ: 'JWT', kid }), 'utf8'));
   const payload = b64url(
     Buffer.from(JSON.stringify({ sub: kid, aud, iat: now, exp, ns, capabilities }), 'utf8')
   );
@@ -166,12 +169,13 @@ export function createAgentAuth(env, opts) {
   } catch (err) {
     return misconfigured(`cannot load ${keyPath}: ${String(err?.message ?? err)}`);
   }
-  // Tokens are always signed `alg: EdDSA`. An RSA or EC key loads fine and
-  // then 401s every request, which the cold-start can only report as
+  // The header alg comes from the key type. Any other key (RSA, EC) loads fine
+  // and then 401s every request, which the cold-start can only report as
   // "substrate offline". Say what is actually wrong instead.
-  if (key.asymmetricKeyType !== 'ed25519') {
+  const alg = ALG_BY_KEY_TYPE[key.asymmetricKeyType];
+  if (alg === undefined) {
     return misconfigured(
-      `${keyPath} is a ${key.asymmetricKeyType ?? 'non-asymmetric'} key; agent tokens are EdDSA and need an ed25519 key`
+      `${keyPath} is a ${key.asymmetricKeyType ?? 'non-asymmetric'} key; agent tokens need an ML-DSA-65 or EdDSA key`
     );
   }
 
@@ -222,7 +226,7 @@ export function createAgentAuth(env, opts) {
       const now = Math.floor(Date.now() / 1000);
       let entry = cached.get(aud);
       if (entry === undefined || entry.exp - REFRESH_SKEW <= now) {
-        entry = mint(kid, key, ns, capabilities, aud);
+        entry = mint(kid, key, alg, ns, capabilities, aud);
         cached.set(aud, entry);
       }
       return `Bearer ${entry.jwt}`;

@@ -412,5 +412,22 @@ describe('key type', () => {
     });
     expect(auth.getAuthHeader(URL_)).toBeNull();
     expect(auth.warning).toContain('is a rsa key');
+    expect(auth.warning).toContain(keyPath);
+    expect(auth.warning).toContain('ML-DSA-65 or EdDSA');
+  });
+
+  it('signs ML-DSA-65 tokens from an ML-DSA key', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
+    const dir = mkdtempSync(join(tmpdir(), 'synoptic-auth-mldsa-'));
+    const keyPath = join(dir, 'agent.key');
+    writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const auth = createAgentAuth({
+      SUBSTRATE_AGENT_KEY_ID: 'a@h',
+      SUBSTRATE_AGENT_KEY_PATH: keyPath
+    });
+    expect(auth.warning).toBeNull();
+    const { header, signingInput, signature } = decodeJwt(auth.getAuthHeader(URL_));
+    expect(header.alg).toBe('ML-DSA-65');
+    expect(cryptoVerify(null, Buffer.from(signingInput, 'utf8'), publicKey, signature)).toBe(true);
   });
 });
