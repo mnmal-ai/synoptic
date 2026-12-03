@@ -80,7 +80,7 @@ function b64url(buf) {
 // JWT header alg for each supported key type.
 const ALG_BY_KEY_TYPE = { ed25519: 'EdDSA', 'ml-dsa-65': 'ML-DSA-65' };
 
-// Run as `node --input-type=module -e` for runtimes that cannot sign ML-DSA (Bun). Reads
+// Run as `node --input-type=module -e` for runtimes that cannot sign ML-DSA (Bun before 1.4). Reads
 // { keyPath, kid, ns, capabilities, aud } as JSON on stdin and writes { jwt, exp } to stdout.
 // The key stays in its file. Any failure exits 1 with the reason and the OpenSSL version on stderr.
 const SIGNER_JS = `
@@ -240,7 +240,7 @@ export function createAgentAuth(env, opts) {
   } catch (err) {
     return misconfigured(`cannot load ${keyPath}: ${String(err?.message ?? err)}`);
   }
-  // In-process signing needs a key this runtime can load and sign with (Bun cannot do ML-DSA).
+  // In-process signing needs a key this runtime can load and sign with (Bun before 1.4 cannot do ML-DSA).
   // `opts.signer` forces the choice for tests; unset, a failed probe selects the node child.
   let key = null;
   let alg;

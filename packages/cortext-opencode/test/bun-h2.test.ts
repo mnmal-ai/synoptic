@@ -132,7 +132,17 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     expect(seen).toContain('POST /substrate/v1/query');
   }, 40000);
 
-  it('Bun signs an ML-DSA-65 identity through node', async () => {
+  it('Bun signs an ML-DSA-65 identity, through node when it cannot in-process', async () => {
+    // Bun before 1.4 cannot sign ML-DSA, so the node child runs; Bun 1.4 and later signs itself.
+    const probe = spawnSync(
+      'bun',
+      [
+        '-e',
+        "const c=require('node:crypto');const k=c.generateKeyPairSync('ml-dsa-65').privateKey;c.sign(null,Buffer.from('x'),c.createPrivateKey(k.export({type:'pkcs8',format:'pem'})))"
+      ],
+      { stdio: 'ignore' }
+    );
+    const bunSigns = probe.status === 0;
     const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
     const keyPath = join(dir, 'mldsa.key');
     writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
@@ -164,8 +174,8 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     const status = await new Promise((r) => child.on('close', r));
     server.close();
     expect(status, stderr).toBe(0);
-    // The node child did the signing; a Bun that signs ML-DSA in-process would leave this empty.
-    expect(readFileSync(spawns, 'utf8')).not.toBe('');
+    if (bunSigns) expect(readFileSync(spawns, 'utf8')).toBe('');
+    else expect(readFileSync(spawns, 'utf8')).not.toBe('');
     const [h = '', p = '', sig = ''] = bearer.replace(/^Bearer /, '').split('.');
     expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toMatchObject({ alg: 'ML-DSA-65' });
     expect(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(

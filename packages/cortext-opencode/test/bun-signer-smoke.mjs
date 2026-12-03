@@ -1,5 +1,5 @@
 // Run under `bun`: creates agent auth from the ML-DSA key named by SUBSTRATE_AGENT_KEY_PATH
-// (Bun cannot sign it, so the signer is the node child) and sends one request with its token.
+// (Bun before 1.4 cannot sign it, so the signer is the node child there) and sends one request with its token.
 // Usage: SUBSTRATE_URL=<url> SUBSTRATE_AGENT_KEY_PATH=<pem> SUBSTRATE_AGENT_KEY_ID=<kid> bun test/bun-signer-smoke.mjs
 import { createAgentAuth, makeSignedFetch } from '../../synoptic/src/agent-auth.js';
 
