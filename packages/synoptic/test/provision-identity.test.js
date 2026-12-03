@@ -200,7 +200,7 @@ describe('provisionIdentity', () => {
     expect(rk.label).toMatch(/admin credential/);
     const cmd = rk.commands.join('\n');
     expect(cmd).toContain(
-      `rekey "cursor@Desk" --pubkey ${p.pubPath} --url https://substrate.example:3100`
+      `rekey "cursor@Desk" --pubkey ${p.pubPath} --url 'https://substrate.example:3100'`
     );
     expect(cmd).not.toContain('SUBSTRATE_DATABASE_URL');
     expect(sw.privileged).toBe(false);
@@ -217,5 +217,30 @@ describe('provisionIdentity', () => {
     const p = provisionIdentity('cursor', { ...tmpOpts(), rekey: true });
     expect(runKeygen(p).status).toBe(0);
     expect(runKeygen(p).status).not.toBe(0);
+  });
+
+  it('rekey switch step names the old key, the settings key and whoami', () => {
+    const p = provisionIdentity('cursor', { ...OPTS, rekey: true });
+    expect(p.previousKeyPath).toBe('/home/user/.config/substrate/keys/cursor@Desk.key');
+    const sw = p.steps[2];
+    const text = `${sw.label}\n${sw.commands.join('\n')}`;
+    expect(sw.commands.join('\n')).toContain(p.previousKeyPath);
+    expect(sw.commands.join('\n')).toContain(p.keyPath);
+    expect(text).toContain('.claude/settings.local.json');
+    expect(text).toContain('SUBSTRATE_AGENT_KEY_PATH');
+    expect(text).toMatch(/whoami/);
+    expect(text).toMatch(/\/substrate\/v1\/whoami/);
+    expect(text).toMatch(/locked out/);
+  });
+
+  it('rekey switch step never removes a key', () => {
+    const sw = provisionIdentity('cursor', { ...OPTS, rekey: true }).steps[2];
+    expect(sw.commands.join('\n')).not.toMatch(/\brm\b/);
+  });
+
+  it('rekey single-quotes --url', () => {
+    const rk = provisionIdentity('cursor', { ...OPTS, rekey: true, url: 'https://h.example/a b' })
+      .steps[1];
+    expect(rk.commands[0]).toContain("--url 'https://h.example/a b'");
   });
 });

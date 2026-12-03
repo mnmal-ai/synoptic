@@ -99,6 +99,7 @@ export function provisionIdentity(agent, opts = {}) {
   }
   // A re-key writes beside the old key, never over it.
   const stem = opts.rekey ? `${keyDir}/${kid}.${algorithm}` : `${keyDir}/${kid}`;
+  const previousKeyPath = `${keyDir}/${kid}.key`;
   const keyPath = `${stem}.key`;
   const pubPath = `${stem}.pub`;
 
@@ -143,19 +144,27 @@ export function provisionIdentity(agent, opts = {}) {
           '(the registry refreshes live; no restart)',
         privileged: true,
         commands: [
-          `${adminBin} rekey "${kid}" --pubkey ${pubPath}${opts.url ? ` --url ${opts.url}` : ''}`
+          `${adminBin} rekey "${kid}" --pubkey ${pubPath}${opts.url ? ` --url '${opts.url.replaceAll("'", "'\\''")}'` : ''}`
         ]
       },
       {
         id: 'switch',
         label:
-          `Edit this repo's .claude/settings.local.json so env.SUBSTRATE_AGENT_KEY_PATH is ` +
-          `${keyPath}, restart the sessions, and delete the old key only after whoami returns ${kid}`,
+          `Run promptly after rekey: the old key stops verifying once rekey succeeds, so this ` +
+          `agent's sessions are locked out until this is done. Edit this repo's ` +
+          `.claude/settings.local.json so env.SUBSTRATE_AGENT_KEY_PATH is ${keyPath} ` +
+          `(replacing ${previousKeyPath}), then restart the sessions. Confirm with the whoami ` +
+          `tool, or GET <SUBSTRATE_URL>/substrate/v1/whoami, from a restarted session: it must ` +
+          `return ${kid}. Delete the old key by hand only after that.`,
         privileged: false,
-        commands: [`echo ${keyPath}`]
+        commands: [
+          '# Edit .claude/settings.local.json: env.SUBSTRATE_AGENT_KEY_PATH -> the new key',
+          `echo "new key: ${keyPath}"`,
+          `echo "old key (delete only after whoami returns ${kid}): ${previousKeyPath}"`
+        ]
       }
     ];
-    return { agent, host, kid, keyPath, pubPath, namespaces, caps, steps };
+    return { agent, host, kid, keyPath, pubPath, previousKeyPath, namespaces, caps, steps };
   }
 
   const steps = [
