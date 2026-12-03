@@ -136,6 +136,12 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ml-dsa-65');
     const keyPath = join(dir, 'mldsa.key');
     writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const spawns = join(dir, 'node-spawns');
+    writeFileSync(spawns, '');
+    const wrapper = join(dir, 'count-node');
+    writeFileSync(wrapper, `#!/bin/sh\necho x >> '${spawns}'\nexec '${process.execPath}' "$@"\n`, {
+      mode: 0o755
+    });
     let bearer = '';
     const server = createServer((req, res) => {
       bearer = String(req.headers.authorization ?? '');
@@ -149,7 +155,8 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
         HOME: process.env.HOME ?? '',
         SUBSTRATE_URL: `http://127.0.0.1:${port}`,
         SUBSTRATE_AGENT_KEY_PATH: keyPath,
-        SUBSTRATE_AGENT_KEY_ID: 'agent@example'
+        SUBSTRATE_AGENT_KEY_ID: 'agent@example',
+        SUBSTRATE_NODE_PATH: wrapper
       }
     });
     let stderr = '';
@@ -157,6 +164,8 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     const status = await new Promise((r) => child.on('close', r));
     server.close();
     expect(status, stderr).toBe(0);
+    // The node child did the signing; a Bun that signs ML-DSA in-process would leave this empty.
+    expect(readFileSync(spawns, 'utf8')).not.toBe('');
     const [h, p, sig] = bearer.replace(/^Bearer /, '').split('.');
     expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toMatchObject({ alg: 'ML-DSA-65' });
     expect(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(
