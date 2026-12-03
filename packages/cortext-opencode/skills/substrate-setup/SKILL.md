@@ -205,7 +205,7 @@ if [ ! -f "$KEYFILE" ]; then
     const { generateKeyPairSync } = require("node:crypto");
     const { writeFileSync } = require("node:fs");
     const file = process.argv.at(-1);
-    const pair = generateKeyPairSync("ed25519", {
+    const pair = generateKeyPairSync(process.env.KEY_ALG || "ml-dsa-65", {
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
       publicKeyEncoding: { type: "spki", format: "pem" }
     });
@@ -221,6 +221,19 @@ Register (operator, admin — not via MCP tools): `substrate-admin register
 (`<ns>/createAgentIdentity`) so the agent is routable for mail. Verify with
 a write and read its `_metadata.createdBy` — must be `{kind:'agent',
 id:'<KID>'}`.
+
+Keys are ML-DSA-65 by default; set `KEY_ALG=ed25519` for Ed25519.
+
+**ML-DSA-65 signing needs Node >= 26.13.1 with OpenSSL >= 3.5.** This skin runs under Bun, which cannot load ML-DSA keys, so it signs through a `node` child: have `node` on PATH or set `SUBSTRATE_NODE_PATH=/path/to/node`. Without one, it warns and reads anonymously.
+
+
+**Re-keying an existing identity** (Ed25519 to ML-DSA-65; needs a Substrate server with ML-DSA-65 support). Use `provisionIdentity` with `rekey: true`; it plans three steps, in this order:
+
+1. `keygen` on the key holder's host: writes `<keyDir>/<kid>.ml-dsa-65.key` and `.pub` beside the old key.
+2. `rekey`, run by the operator: `substrate-admin rekey "<kid>" --pubkey <pub> [--url 'https://substrate.example.com']`. It goes over HTTP with the admin credential and the registry refreshes live, with no restart.
+3. `switch`: point `SUBSTRATE_AGENT_KEY_PATH` in `.claude/settings.local.json` at the new key, restart sessions, confirm `whoami` returns the kid, and only then delete the old key.
+
+To keep Ed25519, pass `algorithm: 'ed25519'` to `provisionIdentity`.
 
 ## Step 8 — write the first anchor, then confirm
 

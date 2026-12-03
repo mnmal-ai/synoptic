@@ -14,6 +14,7 @@ For a new identity, use Synoptic's `provisionIdentity` plan with agent `codex`,
 the repo basename, host, and the `cortext` and `recall` namespaces. Review the
 generated registration steps before applying them to the operator's runtime;
 do not edit a live key registry merely to diagnose setup.
+New identities are ML-DSA-65 by default (`algorithm: 'ed25519'` opts out). To re-key an existing identity, call `provisionIdentity` with `rekey: true`: generate on the holder's host, the operator runs `substrate-admin rekey`, switch `SUBSTRATE_AGENT_KEY_PATH`, restart, confirm `whoami`, then delete the old key. ML-DSA-65 needs Node >= 26.13.1 with OpenSSL >= 3.5.
 
 Write machine-specific values to the gitignored `<repo>/.codex/cortext.local.json`.
 Both hook and MCP processes read this file; MCP `[env]` settings alone do not

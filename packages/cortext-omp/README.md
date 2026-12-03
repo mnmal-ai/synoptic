@@ -24,6 +24,8 @@ SUBSTRATE_AGENT_KEY_PATH=<path to its key> \
 omp -e /path/to/synoptic/packages/cortext-omp
 ```
 
+ML-DSA-65 keys need a `node` (>= 26.13.1, OpenSSL >= 3.5) on PATH or `SUBSTRATE_NODE_PATH=/path/to/node`, because Bun cannot sign with them; Ed25519 keys sign in-process.
+
 Run it from inside the repo whose rows you want; the project scope is the repo root's basename.
 
 To give the model substrate's `act` tool (short sketches such as `close Todo #12` in place of hand-built frames), set `SUBSTRATE_MCP_TOOLS=core,act` in the env of the substrate MCP server in your OMP MCP config. It needs substrate 1.0.0-beta.10 or later. The cold-start names `act` only in a session that has the tool.

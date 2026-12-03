@@ -97,7 +97,7 @@ OpenCode 1.x compat).
 | `SUBSTRATE_URL` | Substrate base URL (required for live context) | — (offline note) |
 | `SUBSTRATE_NAMESPACE` | Coordinator namespace | `cortext` |
 | `SYNOPTIC_PROJECT_SCOPE=all` | Cross-project scope (omit project filter) | repo basename |
-| `SUBSTRATE_AGENT_KEY_PATH` / `SUBSTRATE_AGENT_KEY_ID` | Ed25519 identity for signed reads + mail | anonymous |
+| `SUBSTRATE_AGENT_KEY_PATH` / `SUBSTRATE_AGENT_KEY_ID` | ML-DSA-65 or Ed25519 identity (ML-DSA-65 signing needs a `node` on PATH or `SUBSTRATE_NODE_PATH`, because Bun cannot load those keys) for signed reads + mail | anonymous |
 | plugin-config `options.kid` / `options.key` | V2 object plugin entry identity — wins over the env pair, per-project, survives GUI launch where shell env does not. **All or nothing**: setting either uses the options pair only, never half from env | falls back to the env pair |
 | plugin-config `options.url` / `options.ns` | Override `SUBSTRATE_URL` / `SUBSTRATE_NAMESPACE` for the plugin, for a launch whose process env carries neither | the env values |
 | `SYNOPTIC_INBOX_PUSH` | `off` disables mid-turn push (V2); the prompt and end-of-turn seams carry on | on |
