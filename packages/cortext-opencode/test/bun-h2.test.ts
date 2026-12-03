@@ -166,7 +166,7 @@ describe.skipIf(!ready)('the built OpenCode skin under Bun over HTTP/2', () => {
     expect(status, stderr).toBe(0);
     // The node child did the signing; a Bun that signs ML-DSA in-process would leave this empty.
     expect(readFileSync(spawns, 'utf8')).not.toBe('');
-    const [h, p, sig] = bearer.replace(/^Bearer /, '').split('.');
+    const [h = '', p = '', sig = ''] = bearer.replace(/^Bearer /, '').split('.');
     expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toMatchObject({ alg: 'ML-DSA-65' });
     expect(verify(null, Buffer.from(`${h}.${p}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(
       true
