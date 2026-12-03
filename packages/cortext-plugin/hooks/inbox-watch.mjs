@@ -5341,7 +5341,7 @@ function mintViaNode(nodePath, keyPath, alg, kid, ns, capabilities, aud) {
 		encoding: "utf8",
 		timeout: SIGNER_TIMEOUT_MS
 	});
-	if (r.error) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
+	if (r.error && !(r.error.code === "EPIPE" && r.status !== null)) throw new Error(`cannot run node at ${nodePath} (${r.error.code ?? r.error.message}); set SUBSTRATE_NODE_PATH to a node binary with ML-DSA support`);
 	if (r.status !== 0) throw new Error(`signer child ${nodePath} failed with status ${r.status}: ${String(r.stderr ?? "").trim().slice(0, 300)}`);
 	let out;
 	try {
