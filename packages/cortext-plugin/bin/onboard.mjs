@@ -284,7 +284,7 @@ const HARNESSES$1 = {
 /**
 * The spawn command for the substrate MCP server. Prefer a local install via
 * `--mcp-bin` (`node <bin> mcp` — no registry auth); otherwise the published
-* package via npx, from npm's `next` tag (`latest` is a placeholder until 1.0.0).
+* package via npx, from npm's `latest` tag.
 */
 function serverCommand(id) {
 	return id.mcpBin ? {
@@ -294,7 +294,7 @@ function serverCommand(id) {
 		command: "npx",
 		args: [
 			"-y",
-			"@mnmal-ai/substrate@next",
+			"@mnmal-ai/substrate",
 			"mcp"
 		]
 	};

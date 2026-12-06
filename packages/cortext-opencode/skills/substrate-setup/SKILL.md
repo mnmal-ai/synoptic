@@ -52,7 +52,7 @@ following and report it as ✓/✗:
 3. **Recall capability:** `GET <SUBSTRATE_URL>/substrate/v1/embed-stats` → `enabled`.
    `true` = hybrid cold-start; `false` = structural-only (degrades cleanly).
 4. **MCP package resolvable** (only if Step 4 uses the npx server form):
-   `npm view @mnmal-ai/substrate@next version`. It is public on npmjs.com, so a
+   `npm view @mnmal-ai/substrate version`. It is public on npmjs.com, so a
    failure here is a network or registry-mirror problem, not missing auth.
 
 Print a capability summary block.
@@ -128,7 +128,7 @@ leaves empty:
     "servers": {
       "substrate": {
         "type": "local",
-        "command": ["npx", "-y", "@mnmal-ai/substrate@next", "mcp"],
+        "command": ["npx", "-y", "@mnmal-ai/substrate", "mcp"],
         "codemode": false,
         "environment": {
           "SUBSTRATE_URL": "<the url>",

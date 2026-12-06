@@ -12,7 +12,7 @@ test('a SUBSTRATE_AGENT_KEY_ID naming a host is flagged as a host-pinned identit
       mcpServers: {
         substrate: {
           command: 'npx',
-          args: ['-y', '@mnmal-ai/substrate@next', 'mcp'],
+          args: ['-y', '@mnmal-ai/substrate', 'mcp'],
           env: { SUBSTRATE_AGENT_KEY_ID: 'repo-claude@example-host' }
         }
       }

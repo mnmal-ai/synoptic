@@ -53,7 +53,7 @@ OpenCode 1.x compat).
        "servers": {
          "substrate": {
            "type": "local",
-           "command": ["npx", "-y", "@mnmal-ai/substrate@next", "mcp"],
+           "command": ["npx", "-y", "@mnmal-ai/substrate", "mcp"],
            "codemode": false,
            "environment": {
              "SUBSTRATE_URL": "https://substrate.example.com:3100",
