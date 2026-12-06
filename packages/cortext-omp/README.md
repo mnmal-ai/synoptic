@@ -12,7 +12,7 @@ The OMP (oh-my-pi) skin for Cortext. An OMP extension that:
 ## Use
 
 ```bash
-omp plugin install @mnmal-ai/cortext-omp@next
+omp plugin install @mnmal-ai/cortext-omp
 ```
 
 Identity and endpoint come from the env OMP is launched with. From a checkout, load the package directory instead:

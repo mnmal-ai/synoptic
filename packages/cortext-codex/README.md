@@ -91,11 +91,11 @@ shared cold-start. The plugin does not provision or expand those grants itself.
 ## Install
 
 The package carries its own local catalog, `synoptic-codex-local`. Install it
-from npm (prereleases ride the `next` tag), then add the installed package as a
+from npm, then add the installed package as a
 Codex marketplace:
 
 ```sh
-npm install -g @mnmal-ai/cortext-codex@next
+npm install -g @mnmal-ai/cortext-codex
 codex plugin marketplace add "$(npm root -g)/@mnmal-ai/cortext-codex"
 ```
 

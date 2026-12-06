@@ -32,7 +32,7 @@ Both come from the `substrate` server in `opencode.json` (`mcp.servers.substrate
 project or user level):
 
 - **The binary** is its `command` array minus the trailing `mcp`: either
-  `node /abs/path/to/substrate.js`, or `npx -y @mnmal-ai/substrate@next`.
+  `node /abs/path/to/substrate.js`, or `npx -y @mnmal-ai/substrate`.
 - **The identity** is its `environment`: `SUBSTRATE_URL`,
   `SUBSTRATE_AGENT_KEY_ID` and `SUBSTRATE_AGENT_KEY_PATH`. A `{env:VAR}` value
   is already in your shell. A literal one is not, so set it on the command.
