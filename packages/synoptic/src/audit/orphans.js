@@ -4,6 +4,19 @@
 import { check } from './check.js';
 
 /**
+ * Whether a key file's name (extension already stripped) is the conventional
+ * name for `kid`: `<name>` or `<kid>`, each optionally followed by the
+ * algorithm suffix that rekeyed files carry (`<kid>.ml-dsa-65`).
+ *
+ * @param {string} keyName
+ * @param {string} kid
+ */
+export function keyNameIsFor(keyName, kid) {
+  const base = keyName.replace(/\.ml-dsa-65$/, '');
+  return base === kid || kid.startsWith(`${base}@`);
+}
+
+/**
  * Kid/key bindings declared in mise.toml env assignments.
  *
  * A daemon is never an MCP session, so its kid never appears in any
@@ -187,7 +200,7 @@ export function auditOrphans({
   // below so the assertion renders visibly, instead of being silently
   // absorbed here. (When activeKids is unknown, every directory kid counts.)
   const liveKids = activeKids ?? directoryKids;
-  const nameMatched = (n) => liveKids.some((k) => k.startsWith(`${n}@`));
+  const nameMatched = (n) => liveKids.some((k) => keyNameIsFor(n, k));
   const unmatched = keyNames.filter((n) => !nameMatched(n));
 
   if (unmatched.length === 0) {

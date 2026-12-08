@@ -12,6 +12,7 @@ import {
   CACHE_KEEP,
   check,
   credentialIsTargets,
+  keyNameIsFor,
   renderAudit,
   sameNameDifferentHost,
   scanCodexRefs,
@@ -318,6 +319,21 @@ test('orphans: a key matches a kid on the NAME half, not by equality', () => {
     keyNames: ['synoptic-claude'],
     revokedNames: [],
     directoryKids: ['synoptic-claude@Desk']
+  });
+  assert.equal(out.find((c) => c.id === 'orphans.keys').state, 'ok');
+});
+
+test('a key file named <kid>.ml-dsa-65 belongs to that kid and to no other', () => {
+  assert.equal(keyNameIsFor('agent-a@host-a.ml-dsa-65', 'agent-a@host-a'), true);
+  assert.equal(keyNameIsFor('agent-a.ml-dsa-65', 'agent-a@host-a'), true);
+  assert.equal(keyNameIsFor('agent-a@host-a', 'agent-a@host-a'), true);
+  assert.equal(keyNameIsFor('agent-a', 'agent-a@host-a'), true);
+  assert.equal(keyNameIsFor('agent-a@host-b.ml-dsa-65', 'agent-a@host-a'), false);
+  assert.equal(keyNameIsFor('agent', 'agent-a@host-a'), false);
+  const out = auditOrphans({
+    keyNames: ['agent-a@host-a.ml-dsa-65'],
+    revokedNames: [],
+    directoryKids: ['agent-a@host-a']
   });
   assert.equal(out.find((c) => c.id === 'orphans.keys').state, 'ok');
 });

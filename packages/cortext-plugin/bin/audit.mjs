@@ -1021,6 +1021,18 @@ function auditMcpJson({ present, tracked, markers }) {
 //#endregion
 //#region ../synoptic/src/audit/orphans.js
 /**
+* Whether a key file's name (extension already stripped) is the conventional
+* name for `kid`: `<name>` or `<kid>`, each optionally followed by the
+* algorithm suffix that rekeyed files carry (`<kid>.ml-dsa-65`).
+*
+* @param {string} keyName
+* @param {string} kid
+*/
+function keyNameIsFor(keyName, kid) {
+	const base = keyName.replace(/\.ml-dsa-65$/, "");
+	return base === kid || kid.startsWith(`${base}@`);
+}
+/**
 * Kid/key bindings declared in mise.toml env assignments.
 *
 * A daemon is never an MCP session, so its kid never appears in any
@@ -1174,7 +1186,7 @@ function auditOrphans({ keyNames, revokedNames, directoryKids, activeKids = null
 		return out;
 	}
 	const liveKids = activeKids ?? directoryKids;
-	const nameMatched = (n) => liveKids.some((k) => k.startsWith(`${n}@`));
+	const nameMatched = (n) => liveKids.some((k) => keyNameIsFor(n, k));
 	const unmatched = keyNames.filter((n) => !nameMatched(n));
 	if (unmatched.length === 0) out.push(check("orphans.keys", "ok", "every key file has a directory row"));
 	else if (keyRefs === null || keyRefs === void 0) out.push(check("orphans.keys", "unknown", `${unmatched.length} keypair(s) not matched by name: ${unmatched.join(", ")}`, "no .mcp.json scan available — a key file name is not its identity, so these cannot be called orphans. Re-run with --fleet to establish it."));
@@ -3300,7 +3312,7 @@ function buildGroups(facts) {
 			resolvedKid: kid,
 			source,
 			declaredName,
-			keyFilePresent: keyNames === null || kid === null ? null : keyNames.includes(kid.split("@")[0]),
+			keyFilePresent: keyNames === null || kid === null ? null : keyNames.some((n) => keyNameIsFor(n, kid)),
 			directoryKids
 		})],
 		["authority", auditAuthority({

@@ -8,7 +8,8 @@ import {
   auditMcpJson,
   auditOrphans,
   auditPlugin,
-  check
+  check,
+  keyNameIsFor
 } from '../audit.js';
 import { createCortext } from '../capabilities/cortext.js';
 import { compareVersions } from '../fragment-resolve.js';
@@ -91,7 +92,7 @@ export function buildGroups(facts) {
         source,
         declaredName,
         keyFilePresent:
-          keyNames === null || kid === null ? null : keyNames.includes(kid.split('@')[0]),
+          keyNames === null || kid === null ? null : keyNames.some((n) => keyNameIsFor(n, kid)),
         directoryKids
       })
     ],

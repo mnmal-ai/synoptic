@@ -398,6 +398,17 @@ describe('buildGroups', () => {
     domain: 'peer.example.net'
   });
 
+  it('finds the key file of a kid whose file is named <kid>.ml-dsa-65', () => {
+    const identity = buildGroups(
+      bareFacts({
+        kid: 'agent-a@host-a.example',
+        keyNames: ['agent-a@host-a.example.ml-dsa-65'],
+        revokedNames: []
+      })
+    ).find(([n]) => n === 'identity')[1];
+    expect(identity.map((f) => f.text).join('\n')).not.toMatch(/no key file/);
+  });
+
   it('audits local identities alone, however many newer remote rows the directory holds', async () => {
     const remote = Array.from({ length: DIRECTORY_LIMIT + 50 }, (_, i) =>
       remoteRow(`r${i}@host-r.example`)
