@@ -168,8 +168,8 @@ catalogs:
       specifier: 2.5.15
       version: 2.5.15
     '@mnmal-ai/substrate':
-      specifier: 1.0.0-beta.16
-      version: 1.0.0-beta.16
+      specifier: 1.1.1
+      version: 1.1.1
     '@opencode-ai/plugin':
       specifier: ^1.19.0
       version: 1.19.6
@@ -231,7 +231,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.0.0-beta.16
+        version: 1.1.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4
@@ -249,7 +249,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.0.0-beta.16
+        version: 1.1.1
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -285,7 +285,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.0.0-beta.16
+        version: 1.1.1
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -333,7 +333,7 @@ importers:
         version: link:../context-render
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.0.0-beta.16
+        version: 1.1.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -587,11 +587,11 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@mnmal-ai/holomap-clusterer@0.2.1':
-    resolution: {integrity: sha512-X3d4Zj0IQoliinQ6ajjZOMYJ5AyfXZZoaZxyTJWJWmxCNNN2ZbP/nnt8WLS/Ddbrs3WxdfreAyzGX9pDCAKxRQ==}
+  '@mnmal-ai/holomap-clusterer@0.2.2':
+    resolution: {integrity: sha512-86ny+zpN4LLhX0Ev9em8R5qCZpx8Xd265JBm0YlMRj2TrpVXHFJ1bKe9S9Zuc4tPAT/JzVKvDHZtBz5qPhwIMg==}
 
-  '@mnmal-ai/substrate@1.0.0-beta.16':
-    resolution: {integrity: sha512-eamvoL+8RgreTgdO4ZAaXZFzyE7z2aDDSqjhZtBYmRuKf/BKqiMw/ABwjlveembI2QSb7DBpFNZ0EyvkMC/eOQ==}
+  '@mnmal-ai/substrate@1.1.1':
+    resolution: {integrity: sha512-eWaa0z5m65QPubOS4EwMxrNHly37v84DX8QoL599oMjSHa3cJgzkMc3JECNwYTfTtIRpkei0VLmmsBRda/rWKQ==}
     engines: {node: '>=26.13.1'}
     hasBin: true
 
@@ -1793,6 +1793,7 @@ packages:
   glob@13.0.5:
     resolution: {integrity: sha512-BzXxZg24Ibra1pbQ/zE7Kys4Ua1ks7Bn6pKLkVPZ9FZe4JQS6/Q7ef3LG1H+k7lUf5l4T3PLSyYyYJVYUvfgTw==}
     engines: {node: 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   google-auth-library@10.9.1:
     resolution: {integrity: sha512-i1ydyHrqcIxXkWh/uBmVkzCvIuq5yiK2ATndIe5XxKholrG/MTYP9xGYka4sQhrbIAgGjL2B6NOE7rFaiF3fXw==}
@@ -3104,13 +3105,13 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@mnmal-ai/holomap-clusterer@0.2.1': {}
+  '@mnmal-ai/holomap-clusterer@0.2.2': {}
 
-  '@mnmal-ai/substrate@1.0.0-beta.16':
+  '@mnmal-ai/substrate@1.1.1':
     dependencies:
       '@fastify/compress': 9.2.2
       '@fastify/cors': 11.3.1
-      '@mnmal-ai/holomap-clusterer': 0.2.1
+      '@mnmal-ai/holomap-clusterer': 0.2.2
       '@modelcontextprotocol/sdk': 1.32.1(zod@4.6.7)
       '@preact/signals-core': 1.14.4
       fastify: 5.12.7
