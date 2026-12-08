@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, sign } from "node:crypto";
 import { readFileSync, readdirSync, statSync, statfsSync } from "node:fs";
-import { homedir, hostname } from "node:os";
 import { createRequire as createRequire$1 } from "module";
+import { homedir, hostname } from "node:os";
 import http2 from "node:http2";
 
 //#region \0rolldown/runtime.js
@@ -16,19 +16,6 @@ var __require = /* #__PURE__ */ (() => createRequire(import.meta.url))();
 //#region ../../node_modules/@opencode/plugin/dist/promise/plugin.js
 function define(plugin) {
 	return plugin;
-}
-
-//#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/env-utils-s25Z1YSA.js
-/**
-* `url` with its trailing slashes removed, for joining a configured base URL
-* to a path. A loop rather than `/\/+$/`, which backtracks quadratically on a
-* long run of slashes that does not end the string.
-*/
-function trimTrailingSlashes(url) {
-	let end = url.length;
-	while (end > 0 && url.charCodeAt(end - 1) === 47) end--;
-	return url.slice(0, end);
 }
 
 //#endregion
@@ -2473,7 +2460,7 @@ const unpack = (...args) => unpack$1(...args);
 const createUnpackr = (options) => new Unpackr(options);
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/src-DjIW8yvR.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/src-R7zbocJm.js
 /**
 * Exhaustiveness guard for the `default:` arm of a `switch` over a
 * discriminated union. An unhandled variant makes the call fail to
@@ -2550,6 +2537,21 @@ function parseQualifiedKey(key) {
 		name: key.slice(slash + 1)
 	};
 }
+const WALK_REF = /^([^/]+)\/([^./]+)\.(.+)$/;
+/**
+* Parser for a walk `in` reference (`<namespace>/<Type>.<field>`). Returns
+* `null` when the namespace, the type or the field is missing.
+*/
+function parseWalkRef(ref) {
+	const m = WALK_REF.exec(ref);
+	if (m === null) return null;
+	const [, ns, type, field] = m;
+	return {
+		ns,
+		type,
+		field
+	};
+}
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 /** The slot for one selection entry, or undefined for a plain field. */
 function walkSlot(name, sel, fieldMap) {
@@ -2562,10 +2564,10 @@ function walkSlot(name, sel, fieldMap) {
 	if (!isObj(walk)) return void 0;
 	let far;
 	if (typeof walk.in === "string") {
-		const m = /^([^/]+)\/([^./]+)\./.exec(walk.in);
-		if (m !== null) far = {
-			ns: m[1],
-			type: m[2]
+		const ref = parseWalkRef(walk.in);
+		if (ref !== null) far = {
+			ns: ref.ns,
+			type: ref.type
 		};
 	} else if (typeof walk.out === "string") {
 		const def = Object.hasOwn(fieldMap, walk.out) ? fieldMap[walk.out] : void 0;
@@ -3258,6 +3260,19 @@ async function* readableToIterable(stream) {
 }
 
 //#endregion
+//#region ../../node_modules/@mnmal-ai/substrate/dist/env-utils-BA9pjJIZ.js
+/**
+* `url` with its trailing slashes removed, for joining a configured base URL
+* to a path. A loop rather than `/\/+$/`, which backtracks quadratically on a
+* long run of slashes that does not end the string.
+*/
+function trimTrailingSlashes(url) {
+	let end = url.length;
+	while (end > 0 && url.charCodeAt(end - 1) === 47) end--;
+	return url.slice(0, end);
+}
+
+//#endregion
 //#region ../../node_modules/@preact/signals-core/dist/signals-core.mjs
 const i = Symbol.for("preact-signals");
 function t() {
@@ -3646,7 +3661,7 @@ function j(i, t) {
 }
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/src-DR5JlnF9.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/src-VpDgQqVj.js
 /**
 * A fetch-shaped function over `node:http2`: the transport seam's HTTP/2
 * adapter for Node and Bun (Todo #1850, Decision #625).
@@ -3944,6 +3959,30 @@ const platformFetch = (input, init) => {
 };
 let current = platformFetch;
 const substrateFetch = (input, init) => current(input, init);
+/**
+* The `substrate federate` join-token envelope.
+*
+*   substrate-join-v1.<base64url(JSON)>      payload: { origin, code }
+*
+* Origin and code only. Namespaces and capabilities are deliberately absent:
+* redemption returns them from the invite row, which is authoritative, and a
+* second copy in the token would be the one the operator reads while not
+* being the one that binds.
+*
+* The versioned prefix makes a pasted token self-identifying, greppable by
+* secret scanners, and safe to change later. `.` cannot collide with the
+* base64url alphabet (which contains `-` and `_`).
+*/
+const TOKEN_PREFIX = "substrate-join-v1.";
+function encodeJoinToken(payload) {
+	const json = JSON.stringify({
+		origin: payload.origin,
+		code: payload.code
+	});
+	const bytes = new TextEncoder().encode(json);
+	const b64 = btoa(String.fromCharCode(...bytes));
+	return TOKEN_PREFIX + b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 /** Mirrors BACKFILL_MAX_ROWS in substrate-compose; the server enforces it. */
 const BACKFILL_CHUNK = 5e3;
 /**
@@ -4110,12 +4149,32 @@ function createAdminApi(t) {
 				...opts.signal !== void 0 ? { signal: opts.signal } : {}
 			})).json();
 		},
+		async rename(kid, name, opts = {}) {
+			return await (await t.raw("/substrate/v1/_system/keys", {
+				method: "PATCH",
+				body: {
+					kid,
+					name
+				},
+				...opts.signal !== void 0 ? { signal: opts.signal } : {}
+			})).json();
+		},
 		async revoke(kid, opts = {}) {
 			return await (await t.raw("/substrate/v1/_system/keys", {
 				method: "PATCH",
 				body: {
 					kid,
 					revoke: true
+				},
+				...opts.signal !== void 0 ? { signal: opts.signal } : {}
+			})).json();
+		},
+		async rekey(kid, publicKeyPem, opts = {}) {
+			return await (await t.raw("/substrate/v1/_system/keys", {
+				method: "PATCH",
+				body: {
+					kid,
+					publicKey: publicKeyPem
 				},
 				...opts.signal !== void 0 ? { signal: opts.signal } : {}
 			})).json();
@@ -4144,11 +4203,19 @@ function createAdminApi(t) {
 				capabilities: [...input.capabilities]
 			};
 			if (input.ttlMs !== void 0) body.ttlMs = input.ttlMs;
-			return await (await t.raw("/substrate/v1/_system/invites", {
+			if (input.kid !== void 0) body.kid = input.kid;
+			const out = await (await t.raw("/substrate/v1/_system/invites", {
 				method: "POST",
 				body,
 				...opts.signal !== void 0 ? { signal: opts.signal } : {}
 			})).json();
+			return {
+				...out,
+				token: encodeJoinToken({
+					origin: new URL(t.endpoint).origin,
+					code: out.code
+				})
+			};
 		}
 	};
 }
@@ -4850,6 +4917,10 @@ var HttpTransport = class {
 		this.#token = opts.token;
 		this.#getToken = opts.getToken;
 	}
+	/** The base URL every call goes to, without a trailing slash. */
+	get endpoint() {
+		return this.#endpoint;
+	}
 	async query(frame, opts) {
 		return this.#postEnvelope(`${this.#endpoint}/substrate/v1/query`, frame, opts);
 	}
@@ -4951,12 +5022,18 @@ async function errorInfo(res) {
 			const b = body;
 			info.body = b;
 			const nested = b.error !== null && typeof b.error === "object" ? b.error : void 0;
+			const first = Array.isArray(b.errors) && b.errors[0] !== null && typeof b.errors[0] === "object" ? b.errors[0] : void 0;
 			const message = [
 				nested?.message,
 				b.error,
-				b.message
+				b.message,
+				first?.message
 			].find((v) => typeof v === "string");
-			const code = [nested?.code, b.code].find((v) => typeof v === "string");
+			const code = [
+				nested?.code,
+				b.code,
+				first?.code
+			].find((v) => typeof v === "string");
 			if (typeof message === "string") info.serverMessage = message;
 			if (typeof code === "string") info.code = code;
 		}
