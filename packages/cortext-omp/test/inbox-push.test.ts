@@ -29,7 +29,9 @@ function harness(env: Record<string, string>) {
     sent.push({ content: m.content, triggerTurn: o?.triggerTurn, customType: m.customType });
   let emit: ((ev: unknown) => void) | undefined;
   let started = 0;
-  const stop = startInboxPush(
+  let now = 0;
+  const timers: Array<{ ms: number; fn: () => void }> = [];
+  const push = startInboxPush(
     send,
     { env, fetchImpl: fetch },
     {
@@ -38,11 +40,36 @@ function harness(env: Record<string, string>) {
         emit = opts.emit;
         return new Promise(() => {});
       }) as never,
-      now: () => 0
+      now: () => now,
+      after: (ms: number, fn: () => void) => {
+        const t = { ms, fn };
+        timers.push(t);
+        return () => {
+          const i = timers.indexOf(t);
+          if (i >= 0) timers.splice(i, 1);
+        };
+      }
     }
   );
   const flush = () => new Promise((r) => setTimeout(r, 0));
-  return { sent, stop, flush, emit: (ev: unknown) => emit?.(ev), started: () => started };
+  return {
+    sent,
+    push,
+    flush,
+    emit: (ev: unknown) => emit?.(ev),
+    started: () => started,
+    /** Runs every pending `after` timer whose grace has elapsed. */
+    fireTimers: () => {
+      for (const t of [...timers]) {
+        const i = timers.indexOf(t);
+        if (i >= 0) timers.splice(i, 1);
+        t.fn();
+      }
+    },
+    advance: (ms: number) => {
+      now += ms;
+    }
+  };
 }
 
 describe('OMP inbox push', () => {
@@ -86,8 +113,127 @@ describe('OMP inbox push', () => {
     h.emit(msg('m1'));
     h.emit(msg('m1'));
     h.emit({ type: 'status', state: 'live' });
-    h.stop();
+    h.push.stop();
     h.emit(msg('m2'));
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('does not interrupt an idle turn for urgent mail', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    // Idle: no turnStarted, so busy is false.
+    h.emit(msg('u1', { urgent: true }));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.triggerTurn).toBe(false);
+    expect(interrupted).toBe(0);
+  });
+
+  it('interrupts a busy turn with no tool in flight', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    h.push.turnStarted();
+    h.emit(msg('u1', { urgent: true }));
+    expect(interrupted).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.triggerTurn).toBe(true);
+    expect(h.sent[0]?.content).toContain('interrupted to deliver it');
+    expect(h.sent[0]?.content).toContain('may have been cut off');
+  });
+
+  it('waits the grace period for a tool in flight, then preempts', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    h.push.turnStarted();
+    h.push.toolStarted();
+    h.emit(msg('u1', { urgent: true }));
+    // Tool still in flight: no interrupt yet, no send yet.
+    expect(interrupted).toBe(0);
+    expect(h.sent).toHaveLength(0);
+    // Tool finishes: firePending cuts the turn.
+    h.push.toolFinished();
+    expect(interrupted).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.triggerTurn).toBe(true);
+  });
+
+  it('cuts the turn when the grace period expires with the tool still running', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    h.push.turnStarted();
+    h.push.toolStarted();
+    h.emit(msg('u1', { urgent: true }));
+    expect(interrupted).toBe(0);
+    // Grace expires while the tool is still running.
+    h.fireTimers();
+    expect(interrupted).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.triggerTurn).toBe(true);
+  });
+
+  it('caps preemptions at 3 per hour', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    h.push.setInterrupt(() => {});
+    h.push.turnStarted();
+    h.emit(msg('u1', { urgent: true }));
+    h.push.turnEnded();
+    h.push.turnStarted();
+    h.emit(msg('u2', { urgent: true }));
+    h.push.turnEnded();
+    h.push.turnStarted();
+    h.emit(msg('u3', { urgent: true }));
+    h.push.turnEnded();
+    // Budget spent: the fourth falls through to normal delivery.
+    h.push.turnStarted();
+    h.emit(msg('u4', { urgent: true }));
+    expect(h.sent).toHaveLength(4);
+    expect(h.sent[3]?.triggerTurn).toBe(false);
+  });
+
+  it('never preempts own or held mail', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    h.push.turnStarted();
+    h.emit(msg('own', { urgent: true, fromSelf: true }));
+    h.emit(msg('held', { urgent: true, held: true }));
+    expect(interrupted).toBe(0);
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it('acts once when a reconnect re-sends the same urgent row', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_URGENT_FROM: 'peer@host' });
+    await h.flush();
+    let interrupted = 0;
+    h.push.setInterrupt(() => {
+      interrupted += 1;
+    });
+    h.push.turnStarted();
+    h.emit(msg('u1', { urgent: true }));
+    expect(interrupted).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    // Reconnect re-sends the same id: acted already has it, so no second preempt.
+    h.emit(msg('u1', { urgent: true }));
+    expect(interrupted).toBe(1);
     expect(h.sent).toHaveLength(1);
   });
 });

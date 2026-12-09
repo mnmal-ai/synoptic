@@ -4,10 +4,17 @@
 // into a turn in progress, or, with SYNOPTIC_INBOX_WAKE=on, starts a turn in
 // an idle session. Without wake an idle session gets the message appended and
 // reads it on its next turn. Own mail and held mail (another server's, not
-// allowlisted) are never pushed. Nothing here throws
-// into OMP.
+// allowlisted) are never pushed. Allowlisted urgent mail (SYNOPTIC_INBOX_
+// URGENT_FROM) preempts a busy turn: the running turn is interrupted and the
+// mail queued to resume it (3 per hour, 20 s grace for a tool in flight).
+// Nothing here throws into OMP.
 
-import { createBudget, readInboxKnobs, renderPushRow } from '../../synoptic/src/inbox-push.js';
+import {
+  createBudget,
+  readInboxKnobs,
+  renderPushRow,
+  urgentNotice
+} from '../../synoptic/src/inbox-push.js';
 import { runWatcher as sharedWatcher } from '../../synoptic/src/inbox-watch.js';
 
 export const INBOX_CUSTOM_TYPE = 'cortext-inbox';
@@ -20,6 +27,7 @@ type WatchMessage = {
   inReplyTo: string | null;
   fromSelf: boolean;
   held: boolean;
+  urgent: boolean;
   createdAt: string;
   [k: string]: unknown;
 };
@@ -30,14 +38,39 @@ export type SendMessage = (
   options?: { triggerTurn?: boolean }
 ) => void;
 
+/** Interrupts the running turn. OMP's ctx.abort() maps to
+ *  session.abort({ reason: USER_INTERRUPT_LABEL }); fire-and-forget. */
+export type Interrupt = () => void;
+
+/** The host-facing handle returned by startInboxPush. The host reports turn
+ *  and tool boundaries and hands over the interrupt it captured from a
+ *  handler's context; `stop` tears the watcher down. */
+export type InboxPush = {
+  /** The host reports a turn starting. */
+  turnStarted(): void;
+  /** The host reports a tool starting. */
+  toolStarted(): void;
+  /** The host reports a tool finishing. */
+  toolFinished(): void;
+  /** The host reports a turn ending. */
+  turnEnded(): void;
+  /** The host hands the interrupt it captured from a handler's context. */
+  setInterrupt(fn: Interrupt | null): void;
+  /** Tears the watcher down. */
+  stop(): void;
+};
+
 type Deps = {
   runWatcher: typeof sharedWatcher;
   now: () => number;
+  after: (ms: number, fn: () => void) => () => void;
 };
 
 const DELIVERED_CAP = 500;
 const RESPAWN_MS = 5_000;
 const RESPAWN_MAX_MS = 300_000;
+/** Grace for a tool in flight before an urgent preemption cuts it (OpenCode parity). */
+const GRACE_MS = 20_000;
 
 function abortableSleep(signal: AbortSignal) {
   return (ms: number) =>
@@ -55,18 +88,39 @@ function abortableSleep(signal: AbortSignal) {
     });
 }
 
+/** urgentNotice's head, with OMP's account of an interrupt. The shared wording
+ *  describes Claude Code moving a running command to the background. */
+function ompUrgentNotice(m: WatchMessage, interrupted: boolean): string {
+  const head = urgentNotice(m, { interrupted: false });
+  if (!interrupted) return head;
+  return (
+    `${head} Your previous turn was interrupted to deliver it, and a tool call that was running ` +
+    'may have been cut off before it finished. Check the state of anything you were changing before you continue.'
+  );
+}
+
 /** Starts the watcher unless push is off or there is no identity. Returns the stop function. */
 export function startInboxPush(
   send: SendMessage,
   access: { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch },
-  deps: Deps = { runWatcher: sharedWatcher, now: Date.now }
-): () => void {
+  deps: Deps = { runWatcher: sharedWatcher, now: Date.now, after: defaultAfter }
+): InboxPush {
   const { env } = access;
   const knobs = readInboxKnobs(env);
-  if (!knobs.push || !env.SUBSTRATE_URL || !env.SUBSTRATE_AGENT_KEY_ID) return () => {};
+  if (!knobs.push || !env.SUBSTRATE_URL || !env.SUBSTRATE_AGENT_KEY_ID) {
+    return {
+      turnStarted() {},
+      toolStarted() {},
+      toolFinished() {},
+      turnEnded() {},
+      setInterrupt() {},
+      stop() {}
+    };
+  }
   const ns = env.SUBSTRATE_NAMESPACE ?? 'cortext';
   // Same caps as the OpenCode bridge: a chatty peer cannot drive turns unattended.
   const wakes = createBudget({ perHour: 6, perThread: 2 });
+  const preemptions = createBudget({ perHour: 3 });
   const delivered = new Set<string>();
   const ctl = new AbortController();
   const { signal } = ctl;
@@ -77,19 +131,84 @@ export function startInboxPush(
       signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal
     })) as typeof fetch;
 
+  // Urgent preemption state. `busy` is set by the host while a turn runs and
+  // cleared when it ends; `toolsInFlight` counts tools the host reports running.
+  let busy = false;
+  let toolsInFlight = 0;
+  let interrupt: Interrupt | null = null;
+  let disposed = false;
+  // Ids that already preempted, so a reconnect snapshot re-sending a row acts once.
+  const acted = new Set<string>();
+  type Pending = { m: WatchMessage; cancel: () => void };
+  const pending = new Map<string, Pending>();
+
+  const row = (m: WatchMessage) => renderPushRow(m, ns);
+
+  /** Interrupt the running turn, then queue the mail to resume it. */
+  const preempt = (m: WatchMessage): void => {
+    pending.delete(m.id);
+    if (disposed) return;
+    let interrupted = false;
+    if (busy && interrupt !== null) {
+      try {
+        interrupt();
+        interrupted = true;
+      } catch {
+        // The turn ended first; the queued notice starts the next one.
+      }
+    }
+    const notice = ompUrgentNotice(m, interrupted);
+    const text = delivered.has(m.id) ? notice : `${row(m)}\n\n${notice}`;
+    try {
+      send({ customType: INBOX_CUSTOM_TYPE, content: text, display: true }, { triggerTurn: true });
+      delivered.add(m.id);
+      if (delivered.size > DELIVERED_CAP)
+        delivered.delete(delivered.values().next().value as string);
+    } catch {
+      // OMP refused the send; the prompt hook and the stop check still surface the mail.
+    }
+  };
+
+  const firePending = (): void => {
+    for (const p of [...pending.values()]) {
+      p.cancel();
+      preempt(p.m);
+    }
+  };
+
   const onEvent = (ev: WatchEvent): void => {
-    if (signal.aborted || ev.type !== 'message') return;
+    if (signal.aborted || disposed || ev.type !== 'message') return;
     const m = ev as WatchMessage;
     // A held message (another server's, not allowlisted) is left for the prompt and stop checks.
     if (m.fromSelf || m.held || delivered.has(m.id)) return;
-    delivered.add(m.id);
-    if (delivered.size > DELIVERED_CAP) delivered.delete(delivered.values().next().value as string);
+    const markDelivered = () => {
+      delivered.add(m.id);
+      if (delivered.size > DELIVERED_CAP)
+        delivered.delete(delivered.values().next().value as string);
+    };
+
+    // Urgent mail from an allowlisted sender preempts the busy turn.
+    if (m.urgent && knobs.urgentFrom.length > 0 && !acted.has(m.id)) {
+      acted.add(m.id);
+      if (busy && preemptions.take(m, deps.now())) {
+        if (toolsInFlight > 0) {
+          // Wait for the running tool, cutting it only if the grace period expires.
+          const cancel = deps.after(GRACE_MS, () => {
+            if (pending.has(m.id)) preempt(m);
+          });
+          pending.set(m.id, { m, cancel });
+          return;
+        }
+        preempt(m);
+        return;
+      }
+      // Idle, or the preemption budget is spent: fall through to normal delivery.
+    }
+
     const triggerTurn = knobs.wake && wakes.take(m, deps.now());
     try {
-      send(
-        { customType: INBOX_CUSTOM_TYPE, content: renderPushRow(m, ns), display: true },
-        { triggerTurn }
-      );
+      send({ customType: INBOX_CUSTOM_TYPE, content: row(m), display: true }, { triggerTurn });
+      markDelivered();
     } catch {
       // OMP refused the send; the prompt hook and the stop check still surface the mail.
     }
@@ -127,5 +246,42 @@ export function startInboxPush(
       );
   };
   run();
-  return () => ctl.abort();
+
+  return {
+    /** The host reports a turn starting. */
+    turnStarted() {
+      busy = true;
+      toolsInFlight = 0;
+    },
+    /** The host reports a tool starting. */
+    toolStarted() {
+      toolsInFlight += 1;
+    },
+    /** The host reports a tool finishing. */
+    toolFinished() {
+      toolsInFlight = Math.max(0, toolsInFlight - 1);
+      if (toolsInFlight === 0) firePending();
+    },
+    /** The host reports a turn ending. */
+    turnEnded() {
+      busy = false;
+      toolsInFlight = 0;
+      firePending();
+    },
+    /** The host hands the interrupt it captured from a handler's context. */
+    setInterrupt(fn: Interrupt | null) {
+      interrupt = fn;
+    },
+    stop() {
+      disposed = true;
+      for (const p of pending.values()) p.cancel();
+      pending.clear();
+      ctl.abort();
+    }
+  };
+}
+
+function defaultAfter(ms: number, fn: () => void): () => void {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
 }
