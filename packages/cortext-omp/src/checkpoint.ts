@@ -338,6 +338,28 @@ async function createTask(a: Access, title: string): Promise<TaskRef | null> {
   return row?.id ? row : null;
 }
 
+/** The session's existing Task, so a resumed session reuses it instead of
+ *  opening a duplicate. Null when none exists or the read is refused. */
+async function findTask(a: Access, title: string): Promise<TaskRef | null> {
+  const key = `${a.namespace}/Task`;
+  const data = await substrateQuery(
+    a.substrateUrl,
+    {
+      [key]: {
+        params: {
+          where: { title: { eq: title }, project: { eq: a.project } },
+          orderBy: [{ createdAt: 'desc' }],
+          limit: 1
+        },
+        fields: { id: true, shortId: true, title: true }
+      }
+    },
+    { fetchImpl: a.fetchImpl }
+  );
+  const row = (data[key] as TaskRef[] | undefined)?.[0];
+  return row?.id ? row : null;
+}
+
 async function latestRevision(a: Access, task: string): Promise<number | null> {
   const key = `${a.namespace}/ExecutionCheckpoint`;
   const data = await substrateQuery(
@@ -397,10 +419,23 @@ export async function saveCheckpoint(
   cp: Checkpoint,
   title: string
 ): Promise<{ task: TaskRef; revision: number } | null> {
-  const t = task ?? (await createTask(a, title));
+  const t = task ?? (await findTask(a, title)) ?? (await createTask(a, title));
   if (t === null) return null;
   const revision = await writeRevision(a, t.id, cp);
   return revision === null ? null : { task: t, revision };
+}
+
+/** Closes the Task (`status: done`) so it leaves the store's open list. Best
+ *  effort: null on any refusal, so a failed close never blocks teardown. */
+export async function closeTask(a: Access, task: TaskRef | null): Promise<boolean> {
+  if (task === null) return false;
+  const key = `${a.namespace}/updateTask`;
+  const data = await substrateMutate(
+    a.substrateUrl,
+    { [key]: { params: { id: task.id, status: 'done' }, fields: { id: true } } },
+    { fetchImpl: a.fetchImpl }
+  );
+  return Object.hasOwn(data, key);
 }
 
 /** Every step so far as pointer lines, within STEPS_BUDGET characters. */

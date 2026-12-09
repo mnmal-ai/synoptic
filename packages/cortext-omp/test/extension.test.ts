@@ -89,7 +89,10 @@ describe('cortext OMP extension', () => {
       branchEntries: []
     };
     expect(
-      await load({ SUBSTRATE_URL: 'http://127.0.0.1:9' }).fire('session_before_compact', empty)
+      await load({ SUBSTRATE_URL: 'http://127.0.0.1:9', SYNOPTIC_OMP_COMPACT: 'on' }).fire(
+        'session_before_compact',
+        empty
+      )
     ).toBeUndefined();
     const busy = {
       ...empty,
@@ -98,10 +101,12 @@ describe('cortext OMP extension', () => {
         messagesToSummarize: [{ role: 'assistant', content: [{ type: 'text', text: 'working' }] }]
       }
     };
-    expect(await load({}).fire('session_before_compact', busy)).toBeUndefined();
+    expect(
+      await load({ SYNOPTIC_OMP_COMPACT: 'on' }).fire('session_before_compact', busy)
+    ).toBeUndefined();
   });
 
-  it('leaves compaction to OMP with SYNOPTIC_OMP_COMPACT=off', async () => {
+  it('leaves compaction to OMP by default, and with SYNOPTIC_OMP_COMPACT=off', async () => {
     const event = {
       preparation: {
         firstKeptEntryId: 'e9',
@@ -111,6 +116,9 @@ describe('cortext OMP extension', () => {
       },
       branchEntries: []
     };
+    expect(
+      await load({ SUBSTRATE_URL: 'http://127.0.0.1:9' }).fire('session_before_compact', event)
+    ).toBeUndefined();
     expect(
       await load({ SUBSTRATE_URL: 'http://127.0.0.1:9', SYNOPTIC_OMP_COMPACT: 'off' }).fire(
         'session_before_compact',

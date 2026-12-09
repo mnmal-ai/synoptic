@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCheckpoint,
   type Checkpoint,
+  closeTask,
   lastRequest,
   mergeSteps,
   NEXT_ACTION,
@@ -198,6 +199,23 @@ describe('saveCheckpoint', () => {
     expect((await saveCheckpoint(s.access, task, cp, 'f'))?.revision).toBe(2);
     refuse = 'forbidden';
     expect(await saveCheckpoint(s.access, task, cp, 'f')).toBeNull();
+  });
+
+  it('closes the Task with status done', async () => {
+    const s = server((key, params) => {
+      if (key === 'cortext/updateTask') expect(params.status).toBe('done');
+      return { data: { [key]: { id: params.id } } };
+    });
+    expect(await closeTask(s.access, { id: 'u1', shortId: 7, title: 'T' })).toBe(true);
+  });
+
+  it('closeTask is false on a refused update and on no Task', async () => {
+    const s = server(() => ({
+      data: {},
+      errors: [{ code: 'forbidden', message: 'no', path: [] }]
+    }));
+    expect(await closeTask(s.access, { id: 'u1', shortId: 7, title: 'T' })).toBe(false);
+    expect(await closeTask(s.access, null)).toBe(false);
   });
 });
 

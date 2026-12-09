@@ -35,7 +35,7 @@ To give the model substrate's `act` tool (short sketches such as `close Todo #12
 | `SUBSTRATE_NAMESPACE` | Namespace, default `cortext` |
 | `SYNOPTIC_COLD_START_MAX_BYTES` | Byte cap on the injected cold-start |
 | `SYNOPTIC_HOST_REPORT=off` | Skip the HostInstall write (harness `omp`) |
-| `SYNOPTIC_OMP_COMPACT=off` | Leave compaction entirely to OMP |
+| `SYNOPTIC_OMP_COMPACT=on` | Save checkpoints at compaction (off by default) |
 | `SYNOPTIC_INBOX_PROMPT_CHECK=off` / `SYNOPTIC_INBOX_STOP_CHECK=off` | Disable the inbox seams |
 | `SYNOPTIC_INBOX_PUSH=off` | Do not watch the inbox (no pushed mail) |
 | `SYNOPTIC_INBOX_EXTERNAL_PUSH_FROM` | Comma-separated allowlist for mail from another server: a peer domain (`peer.example.net`) lifts everything that peer relays; `<domain>/<kid>` lifts that sender only when relayed by that domain; a bare kid matches nothing. Other relayed mail is held for the prompt and stop checks |
@@ -47,9 +47,11 @@ A read-only identity works: the cold-start and the inbox are reads, the HostInst
 
 ## Compaction
 
-The checkpoint is built from the messages, not written by a model, so a small model's summarising cannot invent a goal or leave a stray tool call where the summary should be. The pointer replaces only OMP's summary. The recent turns OMP keeps after the cut are its own, sized by the `compaction.keepRecentTokens` setting, and `compaction.thresholdTokens` sets when compaction runs.
+Set `SYNOPTIC_OMP_COMPACT=on` to save checkpoints at compaction (off by default). The checkpoint is built from the messages, not written by a model, so a small model's summarising cannot invent a goal or leave a stray tool call where the summary should be. The pointer replaces only OMP's summary. The recent turns OMP keeps after the cut are its own, sized by the `compaction.keepRecentTokens` setting, and `compaction.thresholdTokens` sets when compaction runs.
 
 The pointer is used only when the write is acknowledged. A refused write (a read-only identity), an unreachable Substrate or a 20-second timeout each leave OMP's compaction to run as usual.
+
+A resumed session reuses its own Task (matched by title and project) instead of opening a duplicate, and the session's Task is closed (`status: done`) at shutdown, so it never accumulates.
 
 ## Not yet
 
