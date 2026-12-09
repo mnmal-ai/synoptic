@@ -39,7 +39,7 @@ jobs:
           # COMMIT_MSG is from git log (not event payload) — no injection surface.
           COMMIT_MSG=$(git log -1 --pretty=%s)
           SEMVER='v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'
-          if echo "$COMMIT_MSG" | grep -qE "^(release: |chore: bump version to |Merge pull request #[0-9]+ from [^/]+/release/)$SEMVER"; then
+          if echo "$COMMIT_MSG" | grep -qE "^(release: |chore: bump version to |chore\(release\): (stamp )?|Merge pull request #[0-9]+ from [^/]+/release/)$SEMVER"; then
             VERSION=$(echo "$COMMIT_MSG" | grep -oE "$SEMVER" | head -1)
             # The tag must name the version npm publishes, or the marketplace
             # ref (stamped from package.json) points at a tag never created.
