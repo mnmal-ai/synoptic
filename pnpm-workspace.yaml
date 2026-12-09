@@ -24,6 +24,14 @@ overrides:
   "zod@<4.6.6": "^4.6.7"
   "toml@<=5.0.0": "^5.0.1"
   "effect@>=4.0.0-beta.0 <4.0.0-beta.103": "4.2.1"
+# Dependabot security floors for the OpenCode skin's transitive deps
+# (@opencode/util pins cross-spawn 7.0.6, pacote pulls tar 7.5.x and glob 13.x).
+# cross-spawn 7.1.2 fixes the Windows batch-file command injection (critical);
+# tar 8.1.6 and glob 15.0.3 carry the symlink-escape and DoS fixes. These are
+# major bumps for tar and glob, so they ride a release and the full green-gate.
+  "cross-spawn@<7.1.2": "^7.1.2"
+  "tar@<8.1.6": "^8.1.6"
+  "glob@<15.0.3": "^15.0.3"
 
 allowBuilds:
   esbuild: true
@@ -46,3 +54,4 @@ minimumReleaseAgeExclude:
   - '@mnmal-ai/substrate@1.1.1'
   - "@opencode-ai/plugin@1.19.0"
   - "@opencode-ai/sdk@1.19.0"
+  - tar@8.1.6
