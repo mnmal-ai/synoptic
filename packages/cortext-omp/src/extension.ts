@@ -39,6 +39,7 @@ import { projectSlug, sessionRoot } from '../../synoptic/src/scope.js';
 import { parseMaxBytes, SESSION_START_BUDGET_MS } from '../../synoptic/src/session-start.js';
 import {
   buildCheckpoint,
+  closeTask,
   type Entry,
   lastRequest,
   type Message,
@@ -89,7 +90,10 @@ export type OmpApi = {
     event: 'session_before_compact',
     handler: (event: BeforeCompact, ctx: OmpContext) => Promise<CompactResult | undefined>
   ): void;
-  on(event: 'session_shutdown', handler: () => Promise<void> | void): void;
+  on(
+    event: 'session_shutdown',
+    handler: (event: { type: 'session_shutdown' }, ctx: OmpContext) => Promise<void> | void
+  ): void;
   on(event: 'agent_start', handler: () => Promise<void> | void): void;
   on(event: 'agent_end', handler: () => Promise<void> | void): void;
   on(event: 'tool_execution_start', handler: () => Promise<void> | void): void;
@@ -103,6 +107,10 @@ const INBOX_TIMEOUT_MS = 3000;
 
 /** Under OMP's 30 s handler timeout, with room for the fallback to start. */
 const SAVE_TIMEOUT_MS = 20_000;
+
+/** OMP's session_shutdown handler budget is 2 s, with room for the close to
+ *  land before teardown ends. */
+const SHUTDOWN_TIMEOUT_MS = 1_800;
 
 const NUDGE_HEADER =
   '[Automated end-of-turn check by the cortext extension. This is NOT a message from the user.]';
@@ -212,11 +220,13 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   const nudged = new Map<string, Set<string>>();
   // Memory rows already shown by the automatic recall, per session.
   const recalled = new Map<string, Set<string>>();
-  // shortcut: the session's Task lives in memory, so a restarted OMP opens a new Task; persist it in the session if that proves noisy.
+  // The session's Task lives in memory, so a restarted OMP opens a new Task;
+  // persist it in the session if that proves noisy.
   const tasks = new Map<string, TaskRef>();
   // Every step compacted so far, per session, so each pointer carries them all.
   const history = new Map<string, Step[]>();
-  const compactOn = env.SYNOPTIC_OMP_COMPACT !== 'off';
+  // Off by default: the checkpoint feature is opt-in via SYNOPTIC_OMP_COMPACT=on.
+  const compactOn = env.SYNOPTIC_OMP_COMPACT === 'on';
 
   let push: InboxPush = {
     turnStarted() {},
@@ -236,7 +246,32 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   pi.on('agent_end', () => push.turnEnded());
   pi.on('tool_execution_start', () => push.toolStarted());
   pi.on('tool_execution_end', () => push.toolFinished());
-  pi.on('session_shutdown', () => push.stop());
+  pi.on('session_shutdown', async (_event, ctx) => {
+    push.stop();
+    try {
+      const id = ctx.sessionManager.getSessionId();
+      const task = tasks.get(id);
+      if (task === undefined || !env.SUBSTRATE_URL) return;
+      const namespace = env.SUBSTRATE_NAMESPACE ?? 'cortext';
+      await bounded(
+        () =>
+          closeTask(
+            {
+              substrateUrl: env.SUBSTRATE_URL as string,
+              namespace,
+              project: projectSlug(sessionRoot(ctx.cwd), env) ?? null,
+              fetchImpl: access(env).fetchImpl
+            },
+            task
+          ),
+        SHUTDOWN_TIMEOUT_MS,
+        false
+      );
+      tasks.delete(id);
+    } catch {
+      // Teardown must not fail on a refused close.
+    }
+  });
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {

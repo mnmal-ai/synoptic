@@ -8839,6 +8839,27 @@ async function createTask(a, title) {
 	} }, { fetchImpl: a.fetchImpl }))[key];
 	return row?.id ? row : null;
 }
+/** The session's existing Task, so a resumed session reuses it instead of
+*  opening a duplicate. Null when none exists or the read is refused. */
+async function findTask(a, title) {
+	const key = `${a.namespace}/Task`;
+	const row = (await substrateQuery(a.substrateUrl, { [key]: {
+		params: {
+			where: {
+				title: { eq: title },
+				project: { eq: a.project }
+			},
+			orderBy: [{ createdAt: "desc" }],
+			limit: 1
+		},
+		fields: {
+			id: true,
+			shortId: true,
+			title: true
+		}
+	} }, { fetchImpl: a.fetchImpl }))[key]?.[0];
+	return row?.id ? row : null;
+}
 async function latestRevision(a, task) {
 	const key = `${a.namespace}/ExecutionCheckpoint`;
 	const data = await substrateQuery(a.substrateUrl, { [key]: {
@@ -8883,13 +8904,27 @@ async function writeRevision(a, task, cp) {
 }
 /** Saves `cp` under `task` (creating the Task when null). Null on any refusal. */
 async function saveCheckpoint(a, task, cp, title) {
-	const t = task ?? await createTask(a, title);
+	const t = task ?? await findTask(a, title) ?? await createTask(a, title);
 	if (t === null) return null;
 	const revision = await writeRevision(a, t.id, cp);
 	return revision === null ? null : {
 		task: t,
 		revision
 	};
+}
+/** Closes the Task (`status: done`) so it leaves the store's open list. Best
+*  effort: null on any refusal, so a failed close never blocks teardown. */
+async function closeTask(a, task) {
+	if (task === null) return false;
+	const key = `${a.namespace}/updateTask`;
+	const data = await substrateMutate(a.substrateUrl, { [key]: {
+		params: {
+			id: task.id,
+			status: "done"
+		},
+		fields: { id: true }
+	} }, { fetchImpl: a.fetchImpl });
+	return Object.hasOwn(data, key);
 }
 /** Every step so far as pointer lines, within STEPS_BUDGET characters. */
 function renderSteps(all) {
@@ -9278,6 +9313,9 @@ function defaultAfter(ms, fn) {
 const INBOX_TIMEOUT_MS = 3e3;
 /** Under OMP's 30 s handler timeout, with room for the fallback to start. */
 const SAVE_TIMEOUT_MS = 2e4;
+/** OMP's session_shutdown handler budget is 2 s, with room for the close to
+*  land before teardown ends. */
+const SHUTDOWN_TIMEOUT_MS = 1800;
 const NUDGE_HEADER = "[Automated end-of-turn check by the cortext extension. This is NOT a message from the user.]";
 /** Recorded in HostInstall. dist/extension.js sits one level below package.json. */
 const OWN_VERSION = (() => {
@@ -9358,7 +9396,7 @@ function cortext(pi, env = process.env) {
 	const recalled = /* @__PURE__ */ new Map();
 	const tasks = /* @__PURE__ */ new Map();
 	const history = /* @__PURE__ */ new Map();
-	const compactOn = env.SYNOPTIC_OMP_COMPACT !== "off";
+	const compactOn = env.SYNOPTIC_OMP_COMPACT === "on";
 	let push = {
 		turnStarted() {},
 		toolStarted() {},
@@ -9375,7 +9413,22 @@ function cortext(pi, env = process.env) {
 	pi.on("agent_end", () => push.turnEnded());
 	pi.on("tool_execution_start", () => push.toolStarted());
 	pi.on("tool_execution_end", () => push.toolFinished());
-	pi.on("session_shutdown", () => push.stop());
+	pi.on("session_shutdown", async (_event, ctx) => {
+		push.stop();
+		try {
+			const id = ctx.sessionManager.getSessionId();
+			const task = tasks.get(id);
+			if (task === void 0 || !env.SUBSTRATE_URL) return;
+			const namespace = env.SUBSTRATE_NAMESPACE ?? "cortext";
+			await bounded(() => closeTask({
+				substrateUrl: env.SUBSTRATE_URL,
+				namespace,
+				project: projectSlug(sessionRoot(ctx.cwd), env) ?? null,
+				fetchImpl: access(env).fetchImpl
+			}, task), SHUTDOWN_TIMEOUT_MS, false);
+			tasks.delete(id);
+		} catch {}
+	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
 			push.setInterrupt(() => ctx.abort());
