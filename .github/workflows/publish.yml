@@ -242,6 +242,28 @@ jobs:
             npx --yes npm@11.21.0 publish "$tgz" --access public --tag "$tag" --ignore-scripts
           done
 
+      # A stable release also moves `next`, so `@next` never resolves to
+      # something older than a bare install. Needs "Allow npm dist-tag" on each
+      # package's trusted-publisher configuration (npm CLI >= 11.21.0). It runs
+      # after every publish has landed and does not fail the job, so a missing
+      # permission cannot block the tag; each miss is an error annotation that
+      # names the command to run by hand.
+      - name: Point next at the stable release
+        continue-on-error: true
+        run: |
+          failed=0
+          for tgz in "$RUNNER_TEMP"/pkg/*.tgz; do
+            manifest=$(tar -xOzf "$tgz" package/package.json)
+            name=$(jq -r .name <<< "$manifest")
+            version=$(jq -r .version <<< "$manifest")
+            case "$version" in *-*) continue ;; esac
+            if ! npx --yes npm@11.21.0 dist-tag add "$name@$version" next; then
+              echo "::error::could not point $name next at $version; run: npm dist-tag add $name@$version next"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
   release:
     name: Tag & GitHub release
     runs-on: ubuntu-latest
