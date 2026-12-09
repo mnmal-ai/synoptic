@@ -224,7 +224,7 @@ id:'<KID>'}`.
 
 Keys are ML-DSA-65 by default; set `KEY_ALG=ed25519` for Ed25519. **Upgrade first.** Before anything else, upgrade this host's own `@mnmal-ai/substrate` (the MCP server this skin launches) and the server to the first `@mnmal-ai/substrate` release with ML-DSA-65 support. Older versions sign an ML-DSA-65 key as EdDSA, so every MCP call (including the `whoami` the switch step relies on) gets a 401, and registering a new ML-DSA-65 identity against an older server fails. Release synoptic only after substrate.
 
-**ML-DSA-65 signing needs Node >= 26.13.1 with OpenSSL >= 3.5.** Bun before 1.4 cannot sign ML-DSA, and there this skin signs through a `node` child: have `node` on PATH or set `SUBSTRATE_NODE_PATH=/path/to/node`. Without one, it warns and reads anonymously. Bun 1.4 and later signs in-process.
+**ML-DSA-65 signing needs Node >= 26.15.0 with OpenSSL >= 3.5.** Bun before 1.4 cannot sign ML-DSA, and there this skin signs through a `node` child: have `node` on PATH or set `SUBSTRATE_NODE_PATH=/path/to/node`. Without one, it warns and reads anonymously. Bun 1.4 and later signs in-process.
 
 
 **Re-keying an existing identity** (Ed25519 to ML-DSA-65; needs a Substrate server with ML-DSA-65 support). **Upgrade first.** Before anything else, upgrade this host's own `@mnmal-ai/substrate` (the MCP server this skin launches) and the server to the first `@mnmal-ai/substrate` release with ML-DSA-65 support. Older versions sign an ML-DSA-65 key as EdDSA, so every MCP call (including the `whoami` the switch step relies on) gets a 401, and registering a new ML-DSA-65 identity against an older server fails. Release synoptic only after substrate. Use `provisionIdentity` with `rekey: true`; it plans three steps, in this order:
