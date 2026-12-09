@@ -243,7 +243,9 @@ jobs:
           done
 
       # A stable release also moves `next`, so `@next` never resolves to
-      # something older than a bare install. Needs "Allow npm dist-tag" on each
+      # something older than a bare install. `next` stays put when it already
+      # names a later version line (a newer prerelease, or a later major when
+      # this is a patch to an older one). Needs "Allow npm dist-tag" on each
       # package's trusted-publisher configuration (npm CLI >= 11.21.0). It runs
       # after every publish has landed and does not fail the job, so a missing
       # permission cannot block the tag; each miss is an error annotation that
@@ -257,6 +259,17 @@ jobs:
             name=$(jq -r .name <<< "$manifest")
             version=$(jq -r .version <<< "$manifest")
             case "$version" in *-*) continue ;; esac
+            if ! tags=$(curl -sS --fail --retry 3 "https://registry.npmjs.org/-/package/${name/\//%2f}/dist-tags"); then
+              echo "::error::could not read the dist-tags of $name; run: npm dist-tag add $name@$version next"
+              failed=1
+              continue
+            fi
+            current=$(jq -r '.next // ""' <<< "$tags")
+            base=${current%%-*}
+            if [[ $base =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $base != "$version" && $(printf '%s\n' "$base" "$version" | sort -V | tail -n 1) == "$base" ]]; then
+              echo "$name next is $current, later than $version — left alone"
+              continue
+            fi
             if ! npx --yes npm@11.21.0 dist-tag add "$name@$version" next; then
               echo "::error::could not point $name next at $version; run: npm dist-tag add $name@$version next"
               failed=1

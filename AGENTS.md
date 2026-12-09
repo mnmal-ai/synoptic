@@ -81,6 +81,6 @@ A catalog bump does not move the published contract; it changes only what local 
 
 ## Releases
 
-synoptic has its own version line; a synoptic version implies nothing about any Substrate version. Bump versions on a `release/vX.Y.Z` branch. Merging it to `main` publishes through `publish.yml`, using npm trusted publishing behind the protected `release` environment, then tags. Never tag or publish by hand. Until 1.0.0, prereleases go to npm's `next` tag. A stable release goes to `latest` and also moves `next` to it, which needs **Allow npm dist-tag** enabled on each package's npm trusted-publisher configuration; without it the publish still lands and the run reports the commands to run by hand.
+synoptic has its own version line; a synoptic version implies nothing about any Substrate version. Bump versions on a `release/vX.Y.Z` branch. Merging it to `main` publishes through `publish.yml`, using npm trusted publishing behind the protected `release` environment, then tags. Never tag or publish by hand. Until 1.0.0, prereleases go to npm's `next` tag. A stable release goes to `latest` and also moves `next` to it, unless `next` already names a later version line. That needs **Allow npm dist-tag** enabled on each package's npm trusted-publisher configuration; without it the publish still lands and the run reports the commands to run by hand.
 
 `@mnmal-ai/*` packages are public on npmjs.com, so installs need no token. The repo `.npmrc` only pins the `@mnmal-ai` scope to npmjs.
