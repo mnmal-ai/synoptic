@@ -48,11 +48,16 @@ import {
   saveCheckpoint,
   type TaskRef
 } from './checkpoint.js';
-import { type SendMessage, startInboxPush } from './inbox-push.js';
+import { type InboxPush, type SendMessage, startInboxPush } from './inbox-push.js';
 
 /** The slice of OMP's ExtensionAPI this skin uses, typed locally so the
  *  build needs no OMP package (it ships TS source that imports Bun). */
-export type OmpContext = { cwd: string; sessionManager: { getSessionId(): string } };
+export type OmpContext = {
+  cwd: string;
+  sessionManager: { getSessionId(): string };
+  /** Aborts the current agent operation (maps to session.abort). */
+  abort(): void;
+};
 type BeforeAgentStart = { reason: 'prompt' | 'revive'; prompt?: string; systemPrompt: string[] };
 type SessionStop = { stop_hook_active: boolean };
 type StopResult = { continue: true; additionalContext: string };
@@ -85,6 +90,10 @@ export type OmpApi = {
     handler: (event: BeforeCompact, ctx: OmpContext) => Promise<CompactResult | undefined>
   ): void;
   on(event: 'session_shutdown', handler: () => Promise<void> | void): void;
+  on(event: 'agent_start', handler: () => Promise<void> | void): void;
+  on(event: 'agent_end', handler: () => Promise<void> | void): void;
+  on(event: 'tool_execution_start', handler: () => Promise<void> | void): void;
+  on(event: 'tool_execution_end', handler: () => Promise<void> | void): void;
   sendMessage?: SendMessage;
   getActiveTools?: () => string[];
 };
@@ -209,17 +218,30 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   const history = new Map<string, Step[]>();
   const compactOn = env.SYNOPTIC_OMP_COMPACT !== 'off';
 
-  let stopPush = () => {};
+  let push: InboxPush = {
+    turnStarted() {},
+    toolStarted() {},
+    toolFinished() {},
+    turnEnded() {},
+    setInterrupt() {},
+    stop() {}
+  };
   try {
     const send = pi.sendMessage?.bind(pi);
-    if (send) stopPush = startInboxPush(send, access(env));
+    if (send) push = startInboxPush(send, access(env));
   } catch {
     // No push: the prompt summary and the stop check still surface mail.
   }
-  pi.on('session_shutdown', () => stopPush());
+  pi.on('agent_start', () => push.turnStarted());
+  pi.on('agent_end', () => push.turnEnded());
+  pi.on('tool_execution_start', () => push.toolStarted());
+  pi.on('tool_execution_end', () => push.toolFinished());
+  pi.on('session_shutdown', () => push.stop());
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {
+      // Hand the interrupt to the push bridge so urgent mail can cut the turn.
+      push.setInterrupt(() => ctx.abort());
       // A revived subagent's result is discarded.
       if (event.reason !== 'prompt') return undefined;
       const id = ctx.sessionManager.getSessionId();

@@ -9,7 +9,8 @@ function load(env: NodeJS.ProcessEnv) {
   cortext(pi, env);
   const ctx: OmpContext = {
     cwd: process.cwd(),
-    sessionManager: { getSessionId: () => 's1' }
+    sessionManager: { getSessionId: () => 's1' },
+    abort: () => {}
   };
   const fire = (name: string, event: unknown) =>
     (handlers.get(name) as (e: unknown, c: OmpContext) => Promise<unknown>)(event, ctx);
@@ -39,10 +40,14 @@ describe('substrateAccessLine', () => {
 describe('cortext OMP extension', () => {
   it('registers its seams', () => {
     expect([...load({}).handlers.keys()].sort()).toEqual([
+      'agent_end',
+      'agent_start',
       'before_agent_start',
       'session_before_compact',
       'session_shutdown',
-      'session_stop'
+      'session_stop',
+      'tool_execution_end',
+      'tool_execution_start'
     ]);
   });
 
