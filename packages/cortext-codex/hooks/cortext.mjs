@@ -161,7 +161,7 @@ function loadConfig(startDir, processEnv = process.env, readFile = readFileSync,
 }
 
 //#endregion
-//#region ../../node_modules/.pnpm/@mnmal-ai+substrate@1.1.1/node_modules/@mnmal-ai/substrate/dist/src-VpDgQqVj.js
+//#region ../../node_modules/.pnpm/@mnmal-ai+substrate@1.3.0/node_modules/@mnmal-ai/substrate/dist/src-bc7cef7e.js
 /**
 * A fetch-shaped function over `node:http2`: the transport seam's HTTP/2
 * adapter for Node and Bun (Todo #1850, Decision #625).

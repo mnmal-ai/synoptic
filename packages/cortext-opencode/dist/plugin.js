@@ -2455,12 +2455,12 @@ if (!(process.env.MSGPACKR_NATIVE_ACCELERATION_DISABLED !== void 0 && process.en
 }
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/msgpackr-Dq18g6Ds.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/msgpackr-e3b001c0.js
 const unpack = (...args) => unpack$1(...args);
 const createUnpackr = (options) => new Unpackr(options);
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/src-R7zbocJm.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/src-8a67b9be.js
 /**
 * Exhaustiveness guard for the `default:` arm of a `switch` over a
 * discriminated union. An unhandled variant makes the call fail to
@@ -3260,7 +3260,7 @@ async function* readableToIterable(stream) {
 }
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/env-utils-BA9pjJIZ.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/env-utils-3c43b2b7.js
 /**
 * `url` with its trailing slashes removed, for joining a configured base URL
 * to a path. A loop rather than `/\/+$/`, which backtracks quadratically on a
@@ -3661,7 +3661,7 @@ function j(i, t) {
 }
 
 //#endregion
-//#region ../../node_modules/@mnmal-ai/substrate/dist/src-VpDgQqVj.js
+//#region ../../node_modules/@mnmal-ai/substrate/dist/src-bc7cef7e.js
 /**
 * A fetch-shaped function over `node:http2`: the transport seam's HTTP/2
 * adapter for Node and Bun (Todo #1850, Decision #625).

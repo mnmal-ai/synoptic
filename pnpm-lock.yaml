@@ -187,8 +187,8 @@ catalogs:
       specifier: 2.5.15
       version: 2.5.15
     '@mnmal-ai/substrate':
-      specifier: 1.1.1
-      version: 1.1.1
+      specifier: 1.3.0
+      version: 1.3.0
     '@opencode-ai/plugin':
       specifier: ^1.19.0
       version: 1.19.6
@@ -240,7 +240,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
   packages/cortext:
     dependencies:
@@ -253,7 +253,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.1.1
+        version: 1.3.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4
@@ -265,13 +265,13 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
   packages/cortext-codex:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.1.1
+        version: 1.3.0
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -301,13 +301,13 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
   packages/cortext-opencode:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.1.1
+        version: 1.3.0
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -316,7 +316,7 @@ importers:
         version: 1.19.6
       '@opencode/plugin':
         specifier: 'catalog:'
-        version: 2.4.5(redis@6.3.0(@opentelemetry/api@1.9.0))(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 2.4.5(redis@6.3.0)(vite@8.3.8(@types/node@26.6.4))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4
@@ -328,7 +328,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
   packages/cortext-plugin:
     devDependencies:
@@ -346,7 +346,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
   packages/synoptic:
     dependencies:
@@ -355,7 +355,7 @@ importers:
         version: link:../context-render
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.1.1
+        version: 1.3.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -365,7 +365,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+        version: 5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4))
 
 packages:
 
@@ -611,9 +611,9 @@ packages:
   '@mnmal-ai/holomap-clusterer@0.2.2':
     resolution: {integrity: sha512-86ny+zpN4LLhX0Ev9em8R5qCZpx8Xd265JBm0YlMRj2TrpVXHFJ1bKe9S9Zuc4tPAT/JzVKvDHZtBz5qPhwIMg==}
 
-  '@mnmal-ai/substrate@1.1.1':
-    resolution: {integrity: sha512-eWaa0z5m65QPubOS4EwMxrNHly37v84DX8QoL599oMjSHa3cJgzkMc3JECNwYTfTtIRpkei0VLmmsBRda/rWKQ==}
-    engines: {node: '>=26.13.1'}
+  '@mnmal-ai/substrate@1.3.0':
+    resolution: {integrity: sha512-F3H1ML5JK0cmr/IC1NmhGwz9ZEt0vUojxNWGWYh9eERtI8F0cnrGJ4oRxq8/EDPdQmoyH6Nms9MxO9bolbL8WQ==}
+    engines: {node: '>=26.15.0'}
     hasBin: true
 
   '@modelcontextprotocol/sdk@1.32.1':
@@ -790,10 +790,6 @@ packages:
 
   '@opencode/util@2.4.5':
     resolution: {integrity: sha512-CXwdQ7TnWEId6RAc9r7IBUULlpnHjWzNo+eA8Lpbf9SFCgh659VtpfFUK0dnyzs96Lj0tsK7ZUz9tTws0nkxXQ==}
-
-  '@opentelemetry/api@1.9.0':
-    resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
-    engines: {node: '>=8.0.0'}
 
   '@oxc-project/types@0.152.0':
     resolution: {integrity: sha512-oM/5rLBm2tPkg0iBgkH/FOeR3PCDpY19GTgAZjMFM8h9WI9VW7cLgzp6nwtarYKmovavIQZ+Fe/RKX/8C8O/Rw==}
@@ -1628,6 +1624,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -2744,11 +2741,6 @@ packages:
   yallist@4.0.0:
     resolution: {integrity: sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A==}
 
-  yaml@2.9.0:
-    resolution: {integrity: sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==}
-    engines: {node: '>= 14.6'}
-    hasBin: true
-
   yuku-ast@0.10.2:
     resolution: {integrity: sha512-UnG9mA6giglCvSErft2/40TVFX750Sj1xgwddPLpG7J7rlr/P1wPADg9G2RK+d/1tNLtRVoLdMMOMVBB9561TQ==}
     deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
@@ -3034,11 +3026,11 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.1.0(effect@4.1.0)(redis@6.3.0(@opentelemetry/api@1.9.0))':
+  '@effect/platform-node@4.1.0(effect@4.1.0)(redis@6.3.0)':
     dependencies:
       '@effect/platform-node-shared': 4.1.0(effect@4.1.0)
       effect: 4.1.0
-      redis: 6.3.0(@opentelemetry/api@1.9.0)
+      redis: 6.3.0
       undici: 8.12.4
     transitivePeerDependencies:
       - bufferutil
@@ -3121,7 +3113,7 @@ snapshots:
 
   '@mnmal-ai/holomap-clusterer@0.2.2': {}
 
-  '@mnmal-ai/substrate@1.1.1':
+  '@mnmal-ai/substrate@1.3.0':
     dependencies:
       '@fastify/compress': 9.2.2
       '@fastify/cors': 11.3.1
@@ -3342,17 +3334,17 @@ snapshots:
     optionalDependencies:
       effect: 4.1.0
 
-  '@opencode/plugin@2.4.5(redis@6.3.0(@opentelemetry/api@1.9.0))(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))':
+  '@opencode/plugin@2.4.5(redis@6.3.0)(vite@8.3.8(@types/node@26.6.4))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@opencode/ai': 2.4.5
       '@opencode/client': 2.4.5(effect@4.1.0)
       '@opencode/protocol': 2.4.5
       '@opencode/schema': 2.4.5
-      '@opencode/util': 2.4.5(redis@6.3.0(@opentelemetry/api@1.9.0))
+      '@opencode/util': 2.4.5(redis@6.3.0)
       effect: 4.1.0
     optionalDependencies:
-      vite: 8.3.8(@types/node@26.6.4)(yaml@2.9.0)
+      vite: 8.3.8(@types/node@26.6.4)
     transitivePeerDependencies:
       - bufferutil
       - redis
@@ -3369,9 +3361,9 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       effect: 4.1.0
 
-  '@opencode/util@2.4.5(redis@6.3.0(@opentelemetry/api@1.9.0))':
+  '@opencode/util@2.4.5(redis@6.3.0)':
     dependencies:
-      '@effect/platform-node': 4.1.0(effect@4.1.0)(redis@6.3.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node': 4.1.0(effect@4.1.0)(redis@6.3.0)
       '@effect/platform-node-shared': 4.1.0(effect@4.1.0)
       '@npmcli/arborist': 9.4.0
       '@npmcli/config': 10.8.1
@@ -3389,9 +3381,6 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@opentelemetry/api@1.9.0':
-    optional: true
-
   '@oxc-project/types@0.152.0': {}
 
   '@oxc-project/types@0.156.0': {}
@@ -3404,25 +3393,23 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@redis/bloom@6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))':
+  '@redis/bloom@6.3.0(@redis/client@6.3.0)':
     dependencies:
-      '@redis/client': 6.3.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.3.0
 
-  '@redis/client@6.3.0(@opentelemetry/api@1.9.0)':
-    optionalDependencies:
-      '@opentelemetry/api': 1.9.0
+  '@redis/client@6.3.0': {}
 
-  '@redis/json@6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))':
+  '@redis/json@6.3.0(@redis/client@6.3.0)':
     dependencies:
-      '@redis/client': 6.3.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.3.0
 
-  '@redis/search@6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))':
+  '@redis/search@6.3.0(@redis/client@6.3.0)':
     dependencies:
-      '@redis/client': 6.3.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.3.0
 
-  '@redis/time-series@6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))':
+  '@redis/time-series@6.3.0(@redis/client@6.3.0)':
     dependencies:
-      '@redis/client': 6.3.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.3.0
 
   '@rolldown/binding-android-arm-eabi@1.2.12':
     optional: true
@@ -3715,14 +3702,14 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@vitest/mocker@5.0.3(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))':
+  '@vitest/mocker@5.0.3(vite@8.3.8(@types/node@26.6.4))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.0.3
       estree-walker: 3.0.3
       magic-string: 1.4.2
     optionalDependencies:
-      vite: 8.3.8(@types/node@26.6.4)(yaml@2.9.0)
+      vite: 8.3.8(@types/node@26.6.4)
 
   '@vitest/spy@5.0.3': {}
 
@@ -4685,13 +4672,13 @@ snapshots:
 
   real-require@1.0.0: {}
 
-  redis@6.3.0(@opentelemetry/api@1.9.0):
+  redis@6.3.0:
     dependencies:
-      '@redis/bloom': 6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))
-      '@redis/client': 6.3.0(@opentelemetry/api@1.9.0)
-      '@redis/json': 6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))
-      '@redis/search': 6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))
-      '@redis/time-series': 6.3.0(@redis/client@6.3.0(@opentelemetry/api@1.9.0))
+      '@redis/bloom': 6.3.0(@redis/client@6.3.0)
+      '@redis/client': 6.3.0
+      '@redis/json': 6.3.0(@redis/client@6.3.0)
+      '@redis/search': 6.3.0(@redis/client@6.3.0)
+      '@redis/time-series': 6.3.0(@redis/client@6.3.0)
     transitivePeerDependencies:
       - '@node-rs/xxhash'
       - '@opentelemetry/api'
@@ -5013,7 +5000,7 @@ snapshots:
 
   verkit@0.4.1: {}
 
-  vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0):
+  vite@8.3.8(@types/node@26.6.4):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -5023,12 +5010,11 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.4
       fsevents: 2.3.3
-      yaml: 2.9.0
 
-  vitest@5.0.3(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0)):
+  vitest@5.0.3(@types/node@26.6.4)(vite@8.3.8(@types/node@26.6.4)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.0.3(vite@8.3.8(@types/node@26.6.4)(yaml@2.9.0))
+      '@vitest/mocker': 5.0.3(vite@8.3.8(@types/node@26.6.4))
       chai: 6.2.2
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -5039,10 +5025,9 @@ snapshots:
       tinybench: 6.2.0
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.3.8(@types/node@26.6.4)(yaml@2.9.0)
+      vite: 8.3.8(@types/node@26.6.4)
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@opentelemetry/api': 1.9.0
       '@types/node': 26.6.4
     transitivePeerDependencies:
       - msw
@@ -5075,9 +5060,6 @@ snapshots:
       powershell-utils: 0.2.1
 
   yallist@4.0.0: {}
-
-  yaml@2.9.0:
-    optional: true
 
   yuku-ast@0.10.2:
     dependencies:
