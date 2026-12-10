@@ -345,20 +345,23 @@ const CLASS_RANK: Record<ReleaseClass, number> = { patch: 0, minor: 1, major: 2,
  * Anything else, or a range not in that form, is.
  */
 function floorRaisedWithinMajor(before: string, after: string): boolean {
-  const parse = (range: string) => /^>=(\d+)\.(\d+)\.(\d+)(\S*) <(\S+)$/.exec(range);
+  // Split, not one pattern: the floor and ceiling parts then cannot overlap.
+  const parse = (range: string) => {
+    const [floor, ceiling, ...rest] = range.split(' <');
+    if (floor === undefined || ceiling === undefined || rest.length > 0) return null;
+    if (!floor.startsWith('>=')) return null;
+    // Plain versions only: a prerelease floor sorts below its release.
+    const parts = floor.slice(2).split('.');
+    if (parts.length !== 3 || parts.some((n) => n === '' || [...n].some((c) => c < '0' || c > '9')))
+      return null;
+    const [major, minor, patch] = parts.map(Number) as [number, number, number];
+    return { major, minor, patch, ceiling };
+  };
   const b = parse(before);
   const a = parse(after);
   if (b === null || a === null) return false;
-  if (b[5] !== a[5] || b[1] !== a[1]) return false;
-  // A prerelease floor sorts below its release; only plain versions are compared.
-  if (b[4] !== '' || a[4] !== '') return false;
-  const [bMinor, bPatch, aMinor, aPatch] = [b[2], b[3], a[2], a[3]].map(Number) as [
-    number,
-    number,
-    number,
-    number
-  ];
-  return aMinor > bMinor || (aMinor === bMinor && aPatch > bPatch);
+  if (b.ceiling !== a.ceiling || b.major !== a.major) return false;
+  return a.minor > b.minor || (a.minor === b.minor && a.patch > b.patch);
 }
 
 /**
