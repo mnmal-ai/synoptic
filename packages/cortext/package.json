@@ -68,7 +68,7 @@
     "zod": "catalog:"
   },
   "peerDependencies": {
-    "@mnmal-ai/substrate": ">=1.1.1 <2.0.0"
+    "@mnmal-ai/substrate": ">=1.3.0 <2.0.0"
   },
   "devDependencies": {
     "@mnmal-ai/substrate": "catalog:",

@@ -255,6 +255,30 @@ describe('classifySurfaceChange — breaking', () => {
     expect(r.breaking[0]).toMatch(/contract range moved/);
   });
 
+  it('raising the contract floor inside the same substrate major is minor', () => {
+    const r = classifySurfaceChange(
+      base(),
+      withTodo((s) => {
+        s.contractVersion = '>=4.3.0 <6.0.0';
+      })
+    );
+    expect(r.class).toBe('minor');
+    expect(r.breaking).toEqual([]);
+    expect(r.additive[0]).toMatch(/floor raised within its major/);
+  });
+
+  it('lowering the floor, moving the ceiling or crossing a major stays major', () => {
+    for (const range of ['>=4.0.9 <6.0.0', '>=4.3.0 <5.0.0', '>=5.0.0 <6.0.0']) {
+      const r = classifySurfaceChange(
+        base(),
+        withTodo((s) => {
+          s.contractVersion = range;
+        })
+      );
+      expect(r.class, range).toBe('major');
+    }
+  });
+
   it('reports EVERY reason, not just the first', () => {
     const r = classifySurfaceChange(
       base(),

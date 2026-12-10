@@ -31,7 +31,8 @@
  *
  * Removing a type or field, making an optional field REQUIRED, narrowing an
  * enum, or moving the substrate contract range are all breaks for someone holding
- * data or code against this schema.
+ * data or code against this schema. The one exception is raising the range's
+ * floor inside the same substrate major, which is additive.
  *
  * `indexed` is included as a review item, not a break: every field filters,
  * so un-indexing one turns an index-served `where` into a scan of the type.
@@ -338,6 +339,29 @@ export interface SurfaceChange {
 const CLASS_RANK: Record<ReleaseClass, number> = { patch: 0, minor: 1, major: 2, prerelease: 3 };
 
 /**
+ * True when a `>=floor <ceiling` range only raised its floor, inside the same
+ * substrate major and under the same ceiling. A consumer follows that by
+ * upgrading substrate within the major it already runs, so it is not a break.
+ * Anything else, or a range not in that form, is.
+ */
+function floorRaisedWithinMajor(before: string, after: string): boolean {
+  const parse = (range: string) => /^>=(\d+)\.(\d+)\.(\d+)(\S*) <(\S+)$/.exec(range);
+  const b = parse(before);
+  const a = parse(after);
+  if (b === null || a === null) return false;
+  if (b[5] !== a[5] || b[1] !== a[1]) return false;
+  // A prerelease floor sorts below its release; only plain versions are compared.
+  if (b[4] !== '' || a[4] !== '') return false;
+  const [bMinor, bPatch, aMinor, aPatch] = [b[2], b[3], a[2], a[3]].map(Number) as [
+    number,
+    number,
+    number,
+    number
+  ];
+  return aMinor > bMinor || (aMinor === bMinor && aPatch > bPatch);
+}
+
+/**
  * Classify the difference between two surfaces.
  *
  * Reports EVERY reason rather than the first, because a release usually carries
@@ -353,9 +377,12 @@ export function classifySurfaceChange(
   const review: string[] = [];
 
   if (before.contractVersion !== after.contractVersion) {
-    breaking.push(
-      `substrate contract range moved ${before.contractVersion} -> ${after.contractVersion}`
-    );
+    const moved = `${before.contractVersion} -> ${after.contractVersion}`;
+    if (floorRaisedWithinMajor(before.contractVersion, after.contractVersion)) {
+      additive.push(`substrate contract floor raised within its major ${moved}`);
+    } else {
+      breaking.push(`substrate contract range moved ${moved}`);
+    }
   }
 
   for (const typeName of Object.keys(before.types)) {

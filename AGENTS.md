@@ -75,6 +75,8 @@ They are not redundant: `SUBSTRATE_PLUGIN_DIR` scans a directory, so a hand-drop
 
 ## Substrate version bumps
 
+The catalog develops against the contract floor, so moving the catalog means raising the floor to match. Raising the floor inside the same Substrate major is a **minor** release of cortext: a consumer follows it by upgrading Substrate within the major it already runs. Lowering the floor, moving the ceiling or crossing a major is a major release. `classifySurfaceChange` enforces both.
+
 A catalog bump does not move the published contract; it changes only what local dev and CI resolve, which must stay inside `SUBSTRATE_CONTRACT_RANGE`. Bump the one `@mnmal-ai/substrate` catalog entry and follow the waiver comment in `pnpm-workspace.yaml` for `minimumReleaseAgeExclude`.
 
 `compose()` is called from test files only; the Substrate binary does the composing in production. Breaking changes to `compose()` land as test failures, not runtime risk.
