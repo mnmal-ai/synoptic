@@ -350,7 +350,7 @@ function buildBody(namespace: string, retention: number): OnboardBody {
           ackedBy: 'ack attribution kid, server-stamped by ackAgentMessage (nullable)',
           ackedAt: 'ack timestamp, server-stamped by ackAgentMessage (nullable)',
           claimedBy:
-            'the instance (session or process) that has taken this message to act on, set by claimAgentMessage; a claim lapses after 10 minutes (nullable)',
+            'the instance (session or process) that has taken this message to act on, set by claimAgentMessage; a claim lapses after 10 minutes unless the holder claims again (nullable)',
           claimedAt: 'when it was claimed, server-stamped by claimAgentMessage (nullable)',
           inReplyTo:
             'UUID crossRef to the AgentMessage this replies to, set_null on delete (nullable)',

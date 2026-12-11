@@ -60,3 +60,15 @@ test('hooks/inbox-watch.mjs with no identity emits one disabled line and exits 0
     reason: 'no SUBSTRATE_URL or SUBSTRATE_AGENT_KEY_ID'
   });
 });
+
+test('hooks/inbox-claim.mjs with no identity answers unknown in one line and exits 0', () => {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^(SUBSTRATE|SYNOPTIC)_/.test(k)) delete env[k];
+  const cwd = mkdtempSync(join(tmpdir(), 'inbox-claim-'));
+  const out = execFileSync(
+    process.execPath,
+    [join(ROOT, 'hooks/inbox-claim.mjs'), 'some-id', 'session:1a2b3c4d'],
+    { cwd, env, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  expect(out).toBe('{"outcome":"unknown"}\n');
+});

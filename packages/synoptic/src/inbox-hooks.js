@@ -17,6 +17,7 @@
 
 import { substrateFetch } from '@mnmal-ai/substrate/client';
 import { loadInbox, unreadCount } from './inbox.js';
+import { claimMessage } from './inbox-claim.js';
 import { claimHow, fromRow, isHeld, readInboxKnobs, sanitizeText, takenBy } from './inbox-push.js';
 import { sessionInstance } from './session.js';
 
@@ -121,13 +122,34 @@ export async function inboxStopNudge({
   if (env.SYNOPTIC_INBOX_STOP_CHECK === 'off') return null;
   const found = await unreadOrNull({ env, fetchImpl, sessionId });
   if (found === null || found.messages.length === 0) return null;
-  const { messages, taken, instance, kid } = found;
+  const { taken, instance, kid } = found;
+  // The turn is about to be held open for this mail, so the session takes it first: of several
+  // sessions ending a turn together, one is handed each message. Only the listed ones are claimed.
+  let messages = found.messages;
+  let claimedUntil = null;
+  if (instance !== null) {
+    const listed = messages.slice(0, LIST_CAP);
+    const claims = await Promise.all(
+      listed.map((m) => claimMessage({ env, fetchImpl, id: m.id, instance }))
+    );
+    const lost = listed.filter((_, i) => claims[i].outcome === 'taken');
+    const done = listed.filter((_, i) => claims[i].outcome === 'done');
+    taken.push(...lost);
+    messages = messages.filter((m) => !lost.includes(m) && !done.includes(m));
+    if (messages.length === 0) return null;
+    claimedUntil = claims.find((c) => c.outcome === 'won')?.until ?? null;
+  }
   const ns = env.SUBSTRATE_NAMESPACE ?? 'cortext';
   const reason =
     `📬 ${unreadCount(messages.length)} unread agent message(s) for ${kid}: ${summarize(messages)}. ` +
     `${PEER_FRAME} Before finishing: read the full message(s) with the query MCP tool ` +
     `(${ns}/AgentMessage by id, project body, remoteFrom, viaDomain + _metadata; remoteFrom, when set, is the sender), ` +
-    `action or reply, then close them. ${claimHow(ns, '<id>', instance)} ${closeHow(ns)}${takenNote(taken)}`;
+    `action or reply, then close them. ${
+      claimedUntil === null
+        ? claimHow(ns, '<id>', instance)
+        : `The listed messages are claimed for this session (${instance}) until ${claimedUntil}; other sessions of this identity are told they are taken. ` +
+          `To act on one after that, claim it again first with ${ns}/claimAgentMessage { id: "<id>", instance: "${instance}" }, and leave it if that is refused already_claimed.`
+    } ${closeHow(ns)}${takenNote(taken)}`;
   return { reason, ids: messages.map((m) => m.id) };
 }
 

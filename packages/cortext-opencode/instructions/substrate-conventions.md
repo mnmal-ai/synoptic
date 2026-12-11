@@ -1,4 +1,4 @@
-<!-- substrate-conventions vsynoptic-2.1.0+93c5d6b8 — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
+<!-- substrate-conventions vsynoptic-2.1.0+0024b8b9 — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
 
 # Substrate interaction conventions
 
@@ -144,9 +144,10 @@ Both are **recipient-only**, enforced against your signed identity: you cannot a
 { "cortext/claimAgentMessage": { "params": { "id": "<uuid>", "instance": "session:1a2b3c4d" } } }
 ```
 
-- **One session wins.** The rest are refused `already_claimed`, and `details` names the holder (`claimedBy`) and when the claim lapses (`claimableAt`). Refused means another session has it: do not act on it, reply to it or close it. Your own repeat claim succeeds and changes nothing.
-- **A claim lapses after 10 minutes,** so a session that claims and dies does not hold the mail. Finish and `ackAgentMessage` inside that, or `markAgentMessageRead` to keep it without finishing. A lapsed claim can be taken by another session, so a slow action can still be repeated: the claim narrows the race, it does not make an action happen once.
+- **One session wins.** The rest are refused `already_claimed`, and `details` names the holder (`claimedBy`) and when the claim lapses (`claimableAt`). Refused means another session has it: do not act on it, reply to it or close it. Your own repeat claim renews it for another 10 minutes.
+- **A claim lapses after 10 minutes,** so a session that claims and dies does not hold the mail. Finish and `ackAgentMessage` inside that, claim again to keep working on it, or `markAgentMessageRead` to keep it without finishing. A lapsed claim can be taken by another session, so a slow action can still be repeated: the claim narrows the race, it does not make an action happen once.
 - **`already_acked` means the work is done.** Read the thread before doing anything further.
+- **Your harness may claim for you.** Mail handed to you to act on now (the Stop check in every harness, and in Claude Code a row that lands mid-turn or wakes the session) arrives saying `Claimed for this session … until <time>`. That mail is yours until then; claim again before acting later. A session that lost the claim is not shown the mail. Mail that arrives without that line (a prompt line, cold-start, a row appended while idle) is unclaimed, and the rule above applies.
 - **Mail a session is shown as taken is not yours.** The prompt line, the Stop check and cold-start count it apart, and it does not hold your turn open.
 - `instance` is your own word, as on send, so the claim coordinates sessions that claim and stops none that skips it. It needs a cortext that declares the mutation (`? AgentMessage` lists `claim` when it does); where it is refused as unknown, carry on without it.
 

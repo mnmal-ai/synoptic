@@ -37,6 +37,7 @@ type Bridge = {
   turnId: string | undefined;
   interactive: boolean;
   instance: string | null; // this session's stamp, so its own claim is not shown as another's
+  cwd: string | undefined; // where the session runs, for the claim helper
   waking: boolean;
   wakeOn: boolean; // from the watcher's `live` line (D1: off by default)
   toolsInFlight: number;
@@ -85,20 +86,65 @@ async function preempt(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   $.prompt.submit({ text: urgentNotice(m, { interrupted }) }).catch(() => {}); // as in wake()
 }
 
+type Claim = { outcome: 'won' | 'taken' | 'done' | 'unknown' };
+
+/**
+ * Take a message for this session before it is handed over to act on. The module has no signing
+ * key, so a helper process makes the call. Anything but a clear answer is 'unknown', which
+ * delivers the mail as if there were no claims.
+ */
+async function claim(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<Claim> {
+  if (b.instance === null || b.cwd === undefined) return { outcome: 'unknown' };
+  try {
+    const split = lineSplitter();
+    let answer: Partial<Claim> | undefined;
+    const helper = $.process.spawn({
+      argv: ['node', `${$.plugin.root}/hooks/inbox-claim.mjs`, m.id, b.instance],
+      cwd: b.cwd
+    });
+    for await (const piece of helper)
+      if (piece.stream === 'stdout')
+        for (const line of split(piece.text) as Partial<Claim>[]) answer = line;
+    const outcome = answer?.outcome;
+    return outcome === 'won' || outcome === 'taken' || outcome === 'done'
+      ? { outcome }
+      : { outcome: 'unknown' };
+  } catch {
+    return { outcome: 'unknown' };
+  }
+}
+
 async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<void> {
   // Held mail (another server's, not allowlisted) stays unread for the prompt and Stop summaries:
   // not appended, no wake, and the cursor stays put.
   if (m.held) return;
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
+  const now = await $.clock.now();
+  // Mail is claimed only when this session is about to act on it: a running turn reads the row at
+  // its next step, and a wake starts a turn for it. An idle session that will not wake claims
+  // nothing, so a chat left open cannot hold mail it is not working on. Urgent mail is not claimed.
+  let wakeNow = false;
+  let handing = b.turnId !== undefined;
+  if (!handing && b.interactive && b.wakeOn && !m.fromSelf && !m.urgent) {
+    if (b.waking)
+      handing = true; // rides the wake already pending, which spends nothing (D1)
+    else if (b.wakes.take(m, now)) handing = wakeNow = true;
+  }
+  // Not claimed at all when the session is idle and will not wake, or the mail is its own or urgent.
+  const outcome = handing && !m.fromSelf && !m.urgent ? (await claim(b, $, m)).outcome : 'unknown';
+  if (outcome === 'taken' || outcome === 'done') {
+    // Another session has it, or it is closed: not shown here, and not fetched again.
+    await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt));
+    return;
+  }
+  const shown =
+    outcome === 'won' ? { ...m, claimedBy: b.instance, claimedAt: new Date(now).toISOString() } : m;
   await $.session.append({
     message: {
       type: 'user',
       content: [
-        {
-          type: 'text',
-          text: renderPushRow(m, b.ns, { instance: b.instance, nowMs: await $.clock.now() })
-        }
+        { type: 'text', text: renderPushRow(shown, b.ns, { instance: b.instance, nowMs: now }) }
       ]
     }
   });
@@ -107,7 +153,6 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   await update($, DELIVERED, (prev) => [...(prev ?? []), m.id].slice(-500));
   await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt)); // never moves back
   if (m.fromSelf || !b.interactive) return;
-  const now = await $.clock.now();
   if (m.urgent && b.preemptions.take(m, now)) {
     if (b.turnId === undefined || b.toolsInFlight === 0) return preempt(b, $, m);
     // A tool call is in flight: give it the grace period, unless the row lands or the mail is handled first.
@@ -120,7 +165,8 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   }
   if (b.turnId !== undefined) b.late.push(m);
   // D1 budgets wakes, not messages: mail that rides a wake already pending spends nothing.
-  else if (b.wakeOn && !b.waking && b.wakes.take(m, now)) wake(b, $);
+  // A non-urgent wake was budgeted above, before the claim.
+  else if (wakeNow || (m.urgent && b.wakeOn && !b.waking && b.wakes.take(m, now))) wake(b, $);
 }
 
 /**
@@ -148,6 +194,7 @@ export const register: Register = (on) => {
     turnId: undefined,
     interactive: false,
     instance: null,
+    cwd: undefined,
     waking: false,
     wakeOn: false,
     toolsInFlight: 0,
@@ -172,6 +219,7 @@ export const register: Register = (on) => {
     );
     b.interactive = e.isInteractive;
     b.instance = sessionInstance(await $.session.id());
+    b.cwd = e.cwd;
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
     const bootAt = await $.clock.now();
     const promptCheck = await originalPromptCheck($); // restored when the watcher drops
