@@ -422,7 +422,10 @@ function createInboxSeams(
       const gate = withTimeout(INBOX_TIMEOUT_MS);
       notes.set(
         sessionID,
-        Promise.race([promptHookContext(access), gate.promise.then(() => '')])
+        Promise.race([
+          promptHookContext({ ...access, sessionId: sessionID }),
+          gate.promise.then(() => '')
+        ])
           .then((note) => {
             gate.cancel();
             return note;
@@ -445,7 +448,10 @@ function createInboxSeams(
   async function onTurnEnd(sessionID: string, synthetic: Synthetic): Promise<void> {
     try {
       if (!sessions.has(sessionID) || !armed.has(sessionID)) return;
-      const nudge = await inboxStopNudge(inboxAccess(identity, connection));
+      const nudge = await inboxStopNudge({
+        ...inboxAccess(identity, connection),
+        sessionId: sessionID
+      });
       if (nudge === null) return;
       const done = nudged.get(sessionID) ?? new Set<string>();
       if (nudge.ids.every((id) => done.has(id))) return;

@@ -24,7 +24,7 @@ import { loadInbox, renderInbox } from './inbox.js';
 import { renderRuleIndex } from './index-render.js';
 import { createProjectionAudit } from './projection-audit.js';
 import { projectWhere } from './scope.js';
-import { renderSessionBlock } from './session.js';
+import { renderSessionBlock, sessionInstance } from './session.js';
 import { substrateQuery } from './substrate-http.js';
 import { loadActiveTasks, renderTasks } from './tasks.js';
 
@@ -209,7 +209,10 @@ export async function runColdStart(opts) {
     const inboxP = (async () => {
       try {
         const messages = await loadInbox({ substrateUrl, namespace, agentKid, fetchImpl });
-        return renderInbox(messages ?? [], { ns: namespace });
+        return renderInbox(messages ?? [], {
+          ns: namespace,
+          instance: sessionInstance(sessionId)
+        });
       } catch (err) {
         return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
       }

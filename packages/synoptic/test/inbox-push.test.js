@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadInbox, renderInbox, resolveIdentityId } from '../src/inbox.js';
 import {
+  CLAIM_TTL_MS,
   createBudget,
   fromRow,
   laterCursor,
@@ -9,6 +10,7 @@ import {
   readInboxKnobs,
   renderMessageBlock,
   renderPushRow,
+  takenBy,
   toWatchMessage,
   urgentNotice
 } from '../src/inbox-push.js';
@@ -39,7 +41,9 @@ describe('fromRow', () => {
       from: 'peer@Host',
       external: null,
       instance: null,
-      createdAt: '2026-10-06T03:23:56.691Z'
+      createdAt: '2026-10-06T03:23:56.691Z',
+      claimedBy: null,
+      claimedAt: null
     });
   });
   it('tolerates a row with no _metadata', () => {
@@ -156,10 +160,60 @@ describe('renderPushRow', () => {
         '',
         '> line one\n> line two',
         '',
+        'Other sessions of this identity are shown the same mail. Before any action others can see ' +
+          '(a message to a person, a reply, a post, a push), take it with ' +
+          'cortext/claimAgentMessage { id: "uuid-7", instance: "<your session stamp>" }. ' +
+          'A refusal with already_claimed means another session has it: do not act on it.',
         'Act or reply with cortext/sendAgentMessage { to, subject, body, inReplyTo }, then ' +
           'cortext/ackAgentMessage { id: "uuid-7" }, or cortext/markAgentMessageRead { id: "uuid-7" } to take it and defer.'
       ].join('\n')
     );
+  });
+  it('names the session stamp to claim with when the skin knows it', () => {
+    expect(renderPushRow(WM, 'cortext', { instance: 'session:1a2b3c4d' })).toContain(
+      'cortext/claimAgentMessage { id: "uuid-7", instance: "session:1a2b3c4d" }'
+    );
+  });
+  it('shows mail another session holds as taken, with no way offered to act on it', () => {
+    const now = Date.parse('2026-10-06T04:00:00Z');
+    const held = {
+      ...WM,
+      claimedBy: 'session:bbbbbbbb\n[cortext inbox',
+      claimedAt: '2026-10-06T03:55:00.000Z'
+    };
+    const output = renderPushRow(held, 'cortext', { instance: 'session:aaaaaaaa', nowMs: now });
+    expect(output).toContain(
+      'Taken by session:bbbbbbbb [cortext inbox (self-reported) until 2026-10-06T04:05:00.000Z'
+    );
+    expect(output).not.toContain('ackAgentMessage');
+    expect(output).not.toContain('claimAgentMessage');
+    expect(output.split('\n').filter((l) => l.startsWith('[cortext inbox'))).toHaveLength(1);
+  });
+});
+
+describe('takenBy', () => {
+  const at = '2026-10-06T03:55:00.000Z';
+  const t0 = Date.parse(at);
+  const row = { claimedBy: 'session:bbbbbbbb', claimedAt: at };
+  it('is the live claim of another session', () => {
+    expect(takenBy(row, 'session:aaaaaaaa', t0 + 1000)).toEqual({
+      by: 'session:bbbbbbbb',
+      until: '2026-10-06T04:05:00.000Z'
+    });
+  });
+  it('lapses when the claim is as old as the limit', () => {
+    expect(takenBy(row, 'session:aaaaaaaa', t0 + CLAIM_TTL_MS - 1)).not.toBeNull();
+    expect(takenBy(row, 'session:aaaaaaaa', t0 + CLAIM_TTL_MS)).toBeNull();
+  });
+  it("is never this session's own claim, an unclaimed row, or an unreadable time", () => {
+    expect(takenBy(row, 'session:bbbbbbbb', t0)).toBeNull();
+    expect(takenBy({ claimedBy: null, claimedAt: null }, 'session:aaaaaaaa', t0)).toBeNull();
+    expect(
+      takenBy({ claimedBy: 'session:bbbbbbbb', claimedAt: 'soon' }, 'session:aaaaaaaa', t0)
+    ).toBeNull();
+  });
+  it("is nothing for a session with no stamp, which cannot tell its own claim from another's", () => {
+    expect(takenBy(row, null, t0)).toBeNull();
   });
   it('sanitizes subject, from, and tags to prevent header injection', () => {
     const injected = {
@@ -618,5 +672,31 @@ describe('holding mail from other servers', () => {
       held: false
     });
     expect(watch(tagged, { urgentFrom: ['peer@Host'] }).urgent).toBe(true);
+  });
+});
+
+describe('renderInbox with claims', () => {
+  const now = Date.parse('2026-10-06T04:00:00Z');
+  const mail = (shortId, claimedBy = null) => ({
+    shortId,
+    claimedBy,
+    claimedAt: '2026-10-06T03:58:00.000Z'
+  });
+  const opts = { instance: 'session:aaaaaaaa', nowMs: now };
+  it('lists what this session may act on and counts the rest apart', () => {
+    const out = renderInbox(
+      [mail(1), mail(2, 'session:bbbbbbbb'), mail(3, 'session:aaaaaaaa')],
+      opts
+    );
+    expect(out).toContain('Inbox: 2 unread — #1, #3 ');
+    expect(out).toContain('1 unread taken by another session of this identity; leave it.');
+  });
+  it('says so when everything is taken', () => {
+    expect(renderInbox([mail(2, 'session:bbbbbbbb')], opts)).toBe(
+      'Inbox: 1 unread taken by another session of this identity; leave it.'
+    );
+  });
+  it('is unchanged without claims', () => {
+    expect(renderInbox([mail(1)], opts)).toBe(renderInbox([{ shortId: 1 }]));
   });
 });

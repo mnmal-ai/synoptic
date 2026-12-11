@@ -9,6 +9,8 @@ export type InboxMessage = {
   from: string;
   external: { domain: string; relayKid: string } | null;
   createdAt: string;
+  claimedBy?: string | null;
+  claimedAt?: string | null;
   fromSelf: boolean;
   urgent: boolean;
   held: boolean;

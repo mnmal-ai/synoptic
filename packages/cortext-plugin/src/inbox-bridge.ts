@@ -7,6 +7,7 @@ import {
   renderPushRow,
   urgentNotice
 } from '../../synoptic/src/inbox-push.js';
+import { sessionInstance } from '../../synoptic/src/session.js';
 import type { InboxMessage, WatchEvent } from '../types';
 import { registerMailCard } from './mail-card.js';
 import { mailCallLine, mailPeerLabel, parseMailSend } from './mail-text.js';
@@ -35,6 +36,7 @@ type Bridge = {
   ns: string; // SUBSTRATE_NAMESPACE, so a pushed row names the mutations that close it
   turnId: string | undefined;
   interactive: boolean;
+  instance: string | null; // this session's stamp, so its own claim is not shown as another's
   waking: boolean;
   wakeOn: boolean; // from the watcher's `live` line (D1: off by default)
   toolsInFlight: number;
@@ -90,7 +92,15 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
   await $.session.append({
-    message: { type: 'user', content: [{ type: 'text', text: renderPushRow(m, b.ns) }] }
+    message: {
+      type: 'user',
+      content: [
+        {
+          type: 'text',
+          text: renderPushRow(m, b.ns, { instance: b.instance, nowMs: await $.clock.now() })
+        }
+      ]
+    }
   });
   if (!m.fromSelf)
     await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external), m.subject, m.body ?? '');
@@ -137,6 +147,7 @@ export const register: Register = (on) => {
     ns: 'cortext',
     turnId: undefined,
     interactive: false,
+    instance: null,
     waking: false,
     wakeOn: false,
     toolsInFlight: 0,
@@ -160,6 +171,7 @@ export const register: Register = (on) => {
       })
     );
     b.interactive = e.isInteractive;
+    b.instance = sessionInstance(await $.session.id());
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
     const bootAt = await $.clock.now();
     const promptCheck = await originalPromptCheck($); // restored when the watcher drops

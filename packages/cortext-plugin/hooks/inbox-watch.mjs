@@ -5623,6 +5623,11 @@ function makeSignedFetch(getAuthHeader, fetchImpl = substrateFetch) {
 * refusal), which reads as a local message.
 */
 const MAIL_FIELDS_RELAY = ["remoteFrom", "viaDomain"];
+/**
+* Fields a claim adds to an AgentMessage row. Projected on every inbox read; a server that does not
+* know them answers null, which reads as unclaimed.
+*/
+const MAIL_FIELDS_CLAIM = ["claimedBy", "claimedAt"];
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = "unknown remote sender";
@@ -5655,7 +5660,9 @@ function fromRow(row) {
 			relayKid: signer
 		},
 		instance: typeof row.instance === "string" && row.instance !== "" ? row.instance : null,
-		createdAt: typeof row._metadata?.createdAt === "string" ? row._metadata.createdAt : ""
+		createdAt: typeof row._metadata?.createdAt === "string" ? row._metadata.createdAt : "",
+		claimedBy: typeof row.claimedBy === "string" && row.claimedBy !== "" ? row.claimedBy : null,
+		claimedAt: typeof row.claimedAt === "string" ? row.claimedAt : null
 	};
 }
 const URGENT_TAG = "priority:urgent";
@@ -5887,7 +5894,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 			inReplyTo: true,
 			instance: true,
 			tags: true,
-			...Object.fromEntries(MAIL_FIELDS_RELAY.map((f) => [f, true])),
+			...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
 			_metadata: true
 		}
 	} };
