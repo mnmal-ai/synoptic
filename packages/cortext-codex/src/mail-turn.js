@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 const busy = (thread) => thread?.status?.type === 'active';
 
 /** Keep the notice outside Codex's queue. Resume and start under one connection. */
-export async function deliverMailTurn(rpc, threadId, notice, messageId) {
+export async function deliverMailTurn(rpc, threadId, notice, messageId, reserveWake = () => true) {
   const params = { threadId };
   const current = await rpc('thread/read', { ...params, includeTurns: false });
   if (busy(current.thread)) return false;
@@ -20,6 +20,8 @@ export async function deliverMailTurn(rpc, threadId, notice, messageId) {
   if (busy(resumed.thread)) return false;
   if (resumed.thread?.status?.type !== 'idle') throw new Error('Codex thread is not ready.');
 
+  // Reserve only after acquiring an idle writer. An uncertain send may have started a turn.
+  if (!reserveWake()) return 'limited';
   await rpc('turn/start', {
     ...params,
     clientUserMessageId: messageId,
@@ -28,7 +30,14 @@ export async function deliverMailTurn(rpc, threadId, notice, messageId) {
   return true;
 }
 
-export async function startMailTurn({ socketPath, threadId, notice, messageId, signal }) {
+export async function startMailTurn({
+  socketPath,
+  threadId,
+  notice,
+  messageId,
+  reserveWake,
+  signal
+}) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   const ws = new WebSocket(`ws+unix://${socketPath}:/`);
   ws.on('error', () => {});
@@ -69,7 +78,7 @@ export async function startMailTurn({ socketPath, threadId, notice, messageId, s
       capabilities: { experimentalApi: true }
     });
     ws.send(JSON.stringify({ method: 'initialized' }));
-    return await deliverMailTurn(rpc, threadId, notice, messageId);
+    return await deliverMailTurn(rpc, threadId, notice, messageId, reserveWake);
   } finally {
     ws.terminate();
   }

@@ -6589,25 +6589,20 @@ function urgentNotice(m, { interrupted }) {
 * Rolling-hour budget, optionally capped per thread (`inReplyTo ?? id`). A refused take spends nothing.
 * @param {{ perHour: number, perThread?: number }} limits
 */
-function createBudget({ perHour, perThread, history = [] }) {
+function createBudget({ perHour, perThread }) {
 	/** @type {{ at: number, thread: string }[]} */
-	let spent = [...history];
-	function available(m, nowMs) {
+	let spent = [];
+	return { take(m, nowMs) {
 		spent = spent.filter((s) => nowMs - s.at < HOUR_MS);
 		const thread = m.inReplyTo ?? m.id;
-		return spent.length < perHour && (perThread === void 0 || spent.filter((s) => s.thread === thread).length < perThread);
-	}
-	return {
-		available,
-		take(m, nowMs) {
-			if (!available(m, nowMs)) return false;
-			spent.push({
-				at: nowMs,
-				thread: m.inReplyTo ?? m.id
-			});
-			return true;
-		}
-	};
+		if (spent.length >= perHour) return false;
+		if (perThread !== void 0 && spent.filter((s) => s.thread === thread).length >= perThread) return false;
+		spent.push({
+			at: nowMs,
+			thread
+		});
+		return true;
+	} };
 }
 function sessionMailDisposition(env, sessionId) {
 	const target = env.SYNOPTIC_INBOX_SESSION?.trim();

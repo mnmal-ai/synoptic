@@ -146,8 +146,9 @@ once the selected chat is idle. While the chat is busy, the mail stays unread
 and no notice is added to the Codex prompt queue. Mail text goes over the local
 app-server socket. If the desktop still owns an idle chat, the watcher waits and
 the session’s prompt and stop hooks can surface the mail. The watcher allows
-at most six automatic turns in a rolling hour and two per reply group. The
-local state carries those limits and delivered IDs across restarts.
+at most six automatic turns per Substrate mailbox and two per destination
+Codex chat in a rolling hour. The same limit applies across replies and restarts.
+An uncertain turn start can use a slot for that hour.
 
 Restart the watcher to change or mute its target. Run one watcher for this
 identity. Other sessions show an unread count at startup if mail is routed

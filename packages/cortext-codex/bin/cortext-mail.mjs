@@ -5687,7 +5687,6 @@ function fromRow(row) {
 	};
 }
 const URGENT_TAG = "priority:urgent";
-const HOUR_MS = 36e5;
 const asciiLower = (v) => v.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 /**
 * Mail from another server is held (not pushed mid-turn, no wake) unless `externalPushFrom` lifts it.
@@ -5750,30 +5749,6 @@ function stripBodyControls(body) {
 		} else if (code === 10 || !(code <= 31 || code >= 127 && code <= 159)) out += body[i];
 	}
 	return out;
-}
-/**
-* Rolling-hour budget, optionally capped per thread (`inReplyTo ?? id`). A refused take spends nothing.
-* @param {{ perHour: number, perThread?: number }} limits
-*/
-function createBudget({ perHour, perThread, history = [] }) {
-	/** @type {{ at: number, thread: string }[]} */
-	let spent = [...history];
-	function available(m, nowMs) {
-		spent = spent.filter((s) => nowMs - s.at < HOUR_MS);
-		const thread = m.inReplyTo ?? m.id;
-		return spent.length < perHour && (perThread === void 0 || spent.filter((s) => s.thread === thread).length < perThread);
-	}
-	return {
-		available,
-		take(m, nowMs) {
-			if (!available(m, nowMs)) return false;
-			spent.push({
-				at: nowMs,
-				thread: m.inReplyTo ?? m.id
-			});
-			return true;
-		}
-	};
 }
 function mailExcerpt(value, limit) {
 	const text = sanitizeText(stripBodyControls(String(value ?? ""))).trim();
@@ -9918,7 +9893,7 @@ var wrapper_default = import_websocket.default;
 //#region src/mail-turn.js
 const busy = (thread) => thread?.status?.type === "active";
 /** Keep the notice outside Codex's queue. Resume and start under one connection. */
-async function deliverMailTurn(rpc, threadId, notice, messageId) {
+async function deliverMailTurn(rpc, threadId, notice, messageId, reserveWake = () => true) {
 	const params = { threadId };
 	const current = await rpc("thread/read", {
 		...params,
@@ -9938,6 +9913,7 @@ async function deliverMailTurn(rpc, threadId, notice, messageId) {
 	if (resumed.thread?.id !== threadId) throw new Error("Unexpected Codex thread.");
 	if (busy(resumed.thread)) return false;
 	if (resumed.thread?.status?.type !== "idle") throw new Error("Codex thread is not ready.");
+	if (!reserveWake()) return "limited";
 	await rpc("turn/start", {
 		...params,
 		clientUserMessageId: messageId,
@@ -9948,7 +9924,7 @@ async function deliverMailTurn(rpc, threadId, notice, messageId) {
 	});
 	return true;
 }
-async function startMailTurn({ socketPath, threadId, notice, messageId, signal }) {
+async function startMailTurn({ socketPath, threadId, notice, messageId, reserveWake, signal }) {
 	const timeout = AbortSignal.any([signal, AbortSignal.timeout(15e3)]);
 	const ws = new wrapper_default(`ws+unix://${socketPath}:/`);
 	ws.on("error", () => {});
@@ -9994,10 +9970,31 @@ async function startMailTurn({ socketPath, threadId, notice, messageId, signal }
 			capabilities: { experimentalApi: true }
 		});
 		ws.send(JSON.stringify({ method: "initialized" }));
-		return await deliverMailTurn(rpc, threadId, notice, messageId);
+		return await deliverMailTurn(rpc, threadId, notice, messageId, reserveWake);
 	} finally {
 		ws.terminate();
 	}
+}
+
+//#endregion
+//#region src/wake-budget.js
+const HOUR_MS = 36e5;
+function prepareWakeBudget(db) {
+	db.exec(`
+    CREATE TABLE IF NOT EXISTS mail_wakes (at INTEGER NOT NULL, chat_id TEXT NOT NULL)
+  `);
+	const prune = db.prepare("DELETE FROM mail_wakes WHERE at <= ?");
+	const reserve = db.prepare(`
+    INSERT INTO mail_wakes (at, chat_id)
+    SELECT ?, ?
+    WHERE (SELECT count(*) FROM mail_wakes WHERE at > ?) < 6
+      AND (SELECT count(*) FROM mail_wakes WHERE at > ? AND chat_id = ?) < 2
+  `);
+	return (chatId, now = Date.now()) => {
+		const cutoff = now - HOUR_MS;
+		prune.run(cutoff);
+		return reserve.run(now, chatId, cutoff, cutoff, chatId).changes === 1;
+	};
 }
 
 //#endregion
@@ -10037,19 +10034,14 @@ async function main() {
 		thread
 	])).digest("hex");
 	const db = new DatabaseSync(join(dir, `${key}.sqlite`));
-	db.exec(`
-    CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS wakes (at INTEGER NOT NULL, thread TEXT NOT NULL)
-  `);
-	const pruneWakes = db.prepare("DELETE FROM wakes WHERE at <= ?");
-	const recordWake = db.prepare("INSERT INTO wakes VALUES (?, ?)");
-	const hourMs = 36e5;
-	pruneWakes.run(Date.now() - hourMs);
-	const budget = createBudget({
-		perHour: 6,
-		perThread: 2,
-		history: db.prepare("SELECT at, thread FROM wakes").all()
-	});
+	db.exec("CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY)");
+	const mailboxKey = createHash("sha256").update(JSON.stringify([
+		new URL(env.SUBSTRATE_URL).href.replace(/\/+$/, ""),
+		env.SUBSTRATE_NAMESPACE || "cortext",
+		env.SUBSTRATE_AGENT_KEY_ID
+	])).digest("hex");
+	const wakeDb = new DatabaseSync(join(dir, `wakes-${mailboxKey}.sqlite`));
+	const reserveWake = prepareWakeBudget(wakeDb);
 	const seen = db.prepare("SELECT 1 FROM delivered WHERE id = ?");
 	const record = db.prepare("INSERT OR IGNORE INTO delivered VALUES (?)");
 	const pending = /* @__PURE__ */ new Map();
@@ -10062,33 +10054,27 @@ async function main() {
 		let wait = 5e3;
 		let reportedBudget = false;
 		while (pending.size && !signal.aborted) {
-			const candidates = [...pending.entries()];
-			const now = Date.now();
-			const trigger = candidates.find(([, message]) => budget.available(message, now));
-			if (!trigger) {
-				if (!reportedBudget) console.error("Cortext mail wake limit reached. Mail remains unread.");
-				reportedBudget = true;
-				await setTimeout$1(6e4, void 0, { signal });
-				continue;
-			}
-			reportedBudget = false;
-			const [triggerId, message] = trigger;
-			const batch = [trigger, ...candidates.filter(([id]) => id !== triggerId).slice(0, 3)];
+			const batch = [...pending.entries()].slice(0, 4);
 			try {
-				if (!await startMailTurn({
+				const started = await startMailTurn({
 					socketPath,
 					threadId: thread,
 					notice: batch.map(([, message]) => renderMailNotice(message)).join("\n\n"),
 					messageId: createHash("sha256").update(JSON.stringify(batch.map(([id]) => id))).digest("hex"),
+					reserveWake: () => reserveWake(thread),
 					signal
-				})) {
+				});
+				if (started === "limited") {
+					if (!reportedBudget) console.error("Cortext mail wake limit reached. Mail remains unread.");
+					reportedBudget = true;
+					await setTimeout$1(6e4, void 0, { signal });
+					continue;
+				}
+				if (!started) {
 					await setTimeout$1(15e3, void 0, { signal });
 					continue;
 				}
-				const startedAt = Date.now();
-				budget.take(message, startedAt);
-				recordWake.run(startedAt, message.inReplyTo ?? message.id);
-				pruneWakes.run(startedAt - hourMs);
+				reportedBudget = false;
 				for (const [id] of batch) {
 					record.run(id);
 					pending.delete(id);
@@ -10127,6 +10113,7 @@ async function main() {
 		controller.abort();
 		await delivery;
 		db.close();
+		wakeDb.close();
 	}
 }
 if (import.meta.main) try {

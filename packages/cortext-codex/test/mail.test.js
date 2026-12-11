@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createBudget, sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
+import { sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
 import { handleHook } from '../src/hook.js';
 import { fromRow, renderMailNotice } from '../src/mail-entry.js';
 import { deliverMailTurn } from '../src/mail-turn.js';
+import { prepareWakeBudget } from '../src/wake-budget.js';
 
 test('session opt-out and explicit target use exact session IDs', () => {
   assert.equal(sessionMailEnabled({}, undefined), true);
@@ -99,21 +104,56 @@ test('an idle chat receives the notice through a normal turn without a queue ite
   assert.equal(calls[2][1].input[0].text, 'Actual mail text');
 });
 
-test('wake limits survive a restart and an idle check does not spend them', () => {
+test('chained mail replies share two wake slots for their destination Codex chat', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const reserve = prepareWakeBudget(db);
+    const turns = [];
+    const rpc = async (method, params) => {
+      if (method === 'turn/start') turns.push(params.clientUserMessageId);
+      return { thread: { id: 'coordinate', status: { type: 'idle' } } };
+    };
+    const chain = [
+      { id: 'A', inReplyTo: null },
+      { id: 'B', inReplyTo: 'A' },
+      { id: 'C', inReplyTo: 'B' }
+    ];
+    const observed = [];
+    for (const event of chain) {
+      observed.push(
+        await deliverMailTurn(rpc, 'coordinate', renderMailNotice(event), event.id, () =>
+          reserve('coordinate', 3600000)
+        )
+      );
+    }
+    assert.deepEqual(observed, [true, true, 'limited']);
+    assert.deepEqual(turns, ['A', 'B']);
+  } finally {
+    db.close();
+  }
+});
+
+test('six wakes span Codex chats and the limits survive a watcher restart', () => {
+  const path = mkdtempSync(join(tmpdir(), 'cortext-wakes-'));
+  const file = join(path, 'budget.sqlite');
   const now = 3600000;
-  const budget = createBudget({
-    perHour: 6,
-    perThread: 2,
-    history: [
-      { at: now - 10, thread: 'root' },
-      { at: now - 20, thread: 'root' }
-    ]
-  });
-  assert.equal(budget.available({ id: 'reply', inReplyTo: 'root' }, now), false);
-  const next = { id: 'new' };
-  for (let i = 0; i < 4; i++) assert.equal(budget.available(next, now), true);
-  assert.equal(budget.take(next, now), true);
-  assert.equal(budget.take(next, now), true);
-  assert.equal(budget.available(next, now), false);
-  assert.equal(budget.available(next, now * 2), true);
+  let db = new DatabaseSync(file);
+  try {
+    let reserve = prepareWakeBudget(db);
+    assert.equal(reserve('first', now), true);
+    assert.equal(reserve('first', now), true);
+    db.close();
+
+    db = new DatabaseSync(file);
+    reserve = prepareWakeBudget(db);
+    assert.equal(reserve('first', now), false);
+    for (const id of ['second', 'second', 'third', 'third']) {
+      assert.equal(reserve(id, now), true);
+    }
+    assert.equal(reserve('fourth', now), false);
+    assert.equal(reserve('first', now * 2), true);
+  } finally {
+    db.close();
+    rmSync(path, { recursive: true, force: true });
+  }
 });
