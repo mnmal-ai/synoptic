@@ -551,7 +551,8 @@ const CLAIM_PARAM_NAMES: ReadonlySet<string> = new Set(Object.keys(CLAIM_PARAMS)
  * keyed on the `instance` each reports. Exactly one concurrent claim wins; the
  * rest are refused `already_claimed` with the holder. A claim older than
  * CLAIM_TTL_MS may be taken over, so a session that claims and dies does not
- * hold the message forever. `instance` is the caller's own word, as on send:
+ * hold the message forever. The holder claiming again renews its claim, which
+ * is how a writer still at work keeps a message past one period. `instance` is the caller's own word, as on send:
  * the claim coordinates writers that cooperate and stops none that does not.
  */
 function claimResolver(installCtx: NamespaceInstallContext): TypedResolver<Row | null> {
@@ -581,8 +582,8 @@ function claimResolver(installCtx: NamespaceInstallContext): TypedResolver<Row |
       const heldBy = current.claimedBy ?? null;
       const heldAt = current.claimedAt ?? null;
       const heldSince = heldAt instanceof Date ? heldAt.getTime() : Date.parse(String(heldAt));
-      if (heldBy !== null && ctx.now.getTime() - heldSince < CLAIM_TTL_MS) {
-        if (heldBy === instance) return current;
+      // The holder claiming again renews: it falls through and restamps the time.
+      if (heldBy !== null && heldBy !== instance && ctx.now.getTime() - heldSince < CLAIM_TTL_MS) {
         const since = new Date(heldSince).toISOString();
         const until = new Date(heldSince + CLAIM_TTL_MS).toISOString();
         throw new ResolverFrameError(

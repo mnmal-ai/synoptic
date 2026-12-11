@@ -115,11 +115,19 @@ it('a claim that loses between its read and its write is refused with the winner
   expect(refusal(env)).toMatchObject({ code: 'already_claimed', details: { claimedBy: A } });
 });
 
-it('the holder claiming again keeps its claim', async () => {
-  const first = won(await claim(A))!;
+it('the holder claiming again renews its claim, and it still holds against another session', async () => {
+  expect(won(await claim(A))?.claimedBy).toBe(A);
+  // Nine minutes in: a claim made now must outlast the first one.
+  const nineMinutesAgo = new Date(Date.now() - CLAIM_TTL_MS + 60_000);
+  await ds.conditionalUpdate('AgentMessage', msgId, {}, { claimedAt: nineMinutesAgo });
   const again = await claim(A);
   expect(again.errors).toBeUndefined();
-  expect(won(again)).toMatchObject({ claimedBy: A, claimedAt: first.claimedAt });
+  expect(won(again)?.claimedBy).toBe(A);
+  expect(Date.parse(won(again)!.claimedAt)).toBeGreaterThan(nineMinutesAgo.getTime() + 60_000);
+  expect(refusal(await claim(B))).toMatchObject({
+    code: 'already_claimed',
+    details: { claimedBy: A }
+  });
 });
 
 it('a claim older than the expiry can be taken by another session', async () => {

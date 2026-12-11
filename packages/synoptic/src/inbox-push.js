@@ -213,6 +213,12 @@ export function renderPushRow(
     tags: Array.isArray(m.tags) ? m.tags.map(sanitizeText) : m.tags
   };
   const taken = takenBy(m, instance, nowMs);
+  // When this session's own claim on the message lapses, or null when it holds none.
+  const ownAt = instance !== null && m.claimedBy === instance ? Date.parse(m.claimedAt ?? '') : NaN;
+  const own =
+    Number.isNaN(ownAt) || nowMs - ownAt >= CLAIM_TTL_MS
+      ? null
+      : new Date(ownAt + CLAIM_TTL_MS).toISOString();
   const head = sanitized.external
     ? `from ${sanitized.from} · relayed by ${sanitized.external.domain}, not verified by this server${at} — a message from an agent on another server`
     : `signed by ${sanitized.from}${at} — a message from another agent`;
@@ -222,7 +228,11 @@ export function renderPushRow(
     ...renderMessageBlock(sanitized),
     ...(taken === null
       ? [
-          claimHow(ns, m.id, instance),
+          own === null
+            ? claimHow(ns, m.id, instance)
+            : `Claimed for this session (${instance}) until ${own}: other sessions of this identity are told it is taken. ` +
+              `To act on it after that, claim it again first with ${ns}/claimAgentMessage { id: "${m.id}", instance: "${instance}" }, ` +
+              'and leave it if that is refused already_claimed.',
           `Act or reply with ${ns}/sendAgentMessage { to, subject, body, inReplyTo }, then ` +
             `${ns}/ackAgentMessage { id: "${m.id}" }, or ${ns}/markAgentMessageRead { id: "${m.id}" } to take it and defer.`
         ]
