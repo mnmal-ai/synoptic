@@ -1,4 +1,4 @@
-<!-- substrate-conventions vsynoptic-2.1.0+0024b8b9 — plugin-owned; do not edit. Edit your own CLAUDE.md instead. -->
+<!-- substrate-conventions vsynoptic-2.2.0+0024b8b9 — plugin-owned; do not edit. Edit your own CLAUDE.md instead. -->
 
 # Substrate interaction conventions
 
