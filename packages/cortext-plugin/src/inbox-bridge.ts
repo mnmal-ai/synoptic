@@ -1,10 +1,13 @@
 import type { EngineInterface, Register } from 'claude-code';
 import { update } from 'claude-code';
 import {
+  CLAUDE_MAIL_BRIEF_WAKE,
   createBudget,
   laterCursor,
   lineSplitter,
-  renderPushRow,
+  mailPreviewLength,
+  renderBriefPushRow,
+  sessionMailEnabled,
   urgentNotice
 } from '../../synoptic/src/inbox-push.js';
 import { sessionInstance } from '../../synoptic/src/session.js';
@@ -25,7 +28,8 @@ import { newTodosPane, registerTodos, startTodos } from './todos-pane.js';
 const DELIVERED = { plugin: 'cortext', key: 'inboxDelivered' } as const;
 const CURSOR = { plugin: 'cortext', key: 'inboxCursor' } as const;
 const PROMPT_ORIG = { plugin: 'cortext', key: 'inboxPromptCheckOrig' } as const;
-const WAKE = 'New agent mail is above. Read it before continuing.';
+const WAKE =
+  'New agent mail is above. Briefly summarize it for the user and call out open questions.';
 const GRACE_MS = 20_000;
 const RESPAWN_MS = 5_000;
 const RESPAWN_MAX_MS = 300_000;
@@ -35,10 +39,12 @@ const SKEW_MS = 60_000;
 type Bridge = {
   ns: string; // SUBSTRATE_NAMESPACE, so a pushed row names the mutations that close it
   turnId: string | undefined;
+  displayOnly: boolean;
   interactive: boolean;
   instance: string | null; // this session's stamp, so its own claim is not shown as another's
   cwd: string | undefined; // where the session runs, for the claim helper
   waking: boolean;
+  previewLength: number | undefined;
   wakeOn: boolean; // from the watcher's `live` line (D1: off by default)
   toolsInFlight: number;
   failedSpawns: number; // consecutive watcher exits with no `live`, for the respawn backoff
@@ -58,7 +64,7 @@ function wake(b: Bridge, $: EngineInterface): void {
   // A refused or dropped submit (the session ending, the module unloading) has nothing to retry,
   // and must not surface as an unhandled rejection.
   $.prompt
-    .submit({ text: WAKE })
+    .submit({ text: b.previewLength === undefined ? WAKE : CLAUDE_MAIL_BRIEF_WAKE })
     .catch(() => {})
     .finally(() => {
       b.waking = false;
@@ -121,15 +127,16 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
   const now = await $.clock.now();
-  // Mail is claimed only when this session is about to act on it: a running turn reads the row at
-  // its next step, and a wake starts a turn for it. An idle session that will not wake claims
-  // nothing, so a chat left open cannot hold mail it is not working on. Urgent mail is not claimed.
+  // Actionable turns take mail before it's handed over. Display-only wakes leave it available.
   let wakeNow = false;
-  let handing = b.turnId !== undefined;
-  if (!handing && b.interactive && b.wakeOn && !m.fromSelf && !m.urgent) {
+  let handing = b.turnId !== undefined && !b.displayOnly;
+  if (b.turnId === undefined && b.interactive && b.wakeOn && !m.fromSelf && !m.urgent) {
     if (b.waking)
-      handing = true; // rides the wake already pending, which spends nothing (D1)
-    else if (b.wakes.take(m, now)) handing = wakeNow = true;
+      handing = b.previewLength === undefined; // rides the pending wake
+    else if (b.wakes.take(m, now)) {
+      wakeNow = true;
+      handing = b.previewLength === undefined;
+    }
   }
   // Not claimed at all when the session is idle and will not wake, or the mail is its own or urgent.
   const outcome = handing && !m.fromSelf && !m.urgent ? (await claim(b, $, m)).outcome : 'unknown';
@@ -144,7 +151,14 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
     message: {
       type: 'user',
       content: [
-        { type: 'text', text: renderPushRow(shown, b.ns, { instance: b.instance, nowMs: now }) }
+        {
+          type: 'text',
+          text: renderBriefPushRow(shown, b.ns, {
+            instance: b.instance,
+            nowMs: now,
+            previewLength: b.previewLength
+          })
+        }
       ]
     }
   });
@@ -192,11 +206,13 @@ export const register: Register = (on) => {
   const b: Bridge = {
     ns: 'cortext',
     turnId: undefined,
+    displayOnly: false,
     interactive: false,
     instance: null,
     cwd: undefined,
     waking: false,
     wakeOn: false,
+    previewLength: undefined,
     toolsInFlight: 0,
     failedSpawns: 0,
     holding: false,
@@ -217,6 +233,16 @@ export const register: Register = (on) => {
         to: 'debug'
       })
     );
+    const route = {
+      SYNOPTIC_INBOX_SESSION: await $.env.get('SYNOPTIC_INBOX_SESSION'),
+      SYNOPTIC_INBOX_MUTED_SESSIONS: await $.env.get('SYNOPTIC_INBOX_MUTED_SESSIONS')
+    };
+    if (
+      (route.SYNOPTIC_INBOX_SESSION || route.SYNOPTIC_INBOX_MUTED_SESSIONS) &&
+      !sessionMailEnabled(route, await $.session.id())
+    )
+      return started;
+    b.previewLength = mailPreviewLength(await $.env.get('SYNOPTIC_INBOX_PREVIEW_CHARS'));
     b.interactive = e.isInteractive;
     b.instance = sessionInstance(await $.session.id());
     b.cwd = e.cwd;
@@ -314,6 +340,7 @@ export const register: Register = (on) => {
 
   on('turn.start', (_$, e, next) => {
     b.turnId = e.turnId; // main thread only: a subagent's run raises no turn.start
+    b.displayOnly = e.text === CLAUDE_MAIL_BRIEF_WAKE;
     return next(e);
   });
 

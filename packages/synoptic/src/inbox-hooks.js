@@ -15,14 +15,66 @@
 // (SYNOPTIC_INBOX_STOP_CHECK / SYNOPTIC_INBOX_PROMPT_CHECK = 'off'), and on ANY
 // transport failure — a down Substrate must never wedge a session at its seams.
 
+import { open } from 'node:fs/promises';
 import { substrateFetch } from '@mnmal-ai/substrate/client';
 import { loadInbox, unreadCount } from './inbox.js';
 import { claimMessage } from './inbox-claim.js';
-import { claimHow, fromRow, isHeld, readInboxKnobs, sanitizeText, takenBy } from './inbox-push.js';
+import {
+  CLAUDE_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_HEADER,
+  claimHow,
+  fromRow,
+  isHeld,
+  readInboxKnobs,
+  sanitizeText,
+  sessionMailEnabled,
+  takenBy
+} from './inbox-push.js';
 import { sessionInstance } from './session.js';
 
 const LIST_CAP = 5;
 const SUBJECT_CAP = 120;
+
+export function isCodexMailBrief(prompt) {
+  return (
+    typeof prompt === 'string' &&
+    prompt.startsWith(CODEX_MAIL_HEADER) &&
+    prompt.trimEnd().endsWith(CODEX_MAIL_BRIEF_WAKE)
+  );
+}
+
+async function displayOnlyMailTurn(path) {
+  if (typeof path !== 'string' || !path) return false;
+  try {
+    const file = await open(path, 'r');
+    try {
+      const { size } = await file.stat();
+      const buffer = Buffer.alloc(Math.min(size, 128 * 1024));
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
+      for (const line of buffer.toString('utf8', 0, bytesRead).split('\n').reverse()) {
+        let item;
+        try {
+          item = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (item?.type === 'event_msg' && item.payload?.type === 'user_message')
+          return isCodexMailBrief(item.payload.message);
+        if (item?.type === 'user' && !item.isSidechain && !item.isMeta) {
+          const content = item.message?.content;
+          // Claude records tool results as user rows too. Prompt rows carry a string.
+          if (typeof content === 'string') return content === CLAUDE_MAIL_BRIEF_WAKE;
+        }
+      }
+    } finally {
+      await file.close();
+    }
+  } catch {
+    // Fall back to the regular inbox check when no recent prompt can be read.
+  }
+  return false;
+}
 
 /** How every seam labels peer text. The OpenCode skin puts these lines in the
  *  system prompt, so the label matters more there than anywhere. */
@@ -158,7 +210,13 @@ export async function inboxStopNudge({
  * null to allow the stop silently. Never throws.
  */
 export async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
-  if (input?.stop_hook_active === true) return null;
+  if (
+    input?.stop_hook_active === true ||
+    env.SYNOPTIC_INBOX_STOP_CHECK === 'off' ||
+    !sessionMailEnabled(env, input?.session_id) ||
+    (await displayOnlyMailTurn(input?.transcript_path))
+  )
+    return null;
   const nudge = await inboxStopNudge({ env, fetchImpl, sessionId: input?.session_id ?? null });
   return nudge === null ? null : JSON.stringify({ decision: 'block', reason: nudge.reason });
 }
@@ -168,11 +226,16 @@ export async function stopHookDecision({ input, env, fetchImpl = substrateFetch 
  * nothing). Never throws, never blocks.
  */
 export async function promptHookContext({
+  sessionId = /** @type {string | null} */ (null),
+  routeBySession = false,
   env,
-  fetchImpl = substrateFetch,
-  sessionId = /** @type {string | null} */ (null)
+  fetchImpl = substrateFetch
 }) {
-  if (env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off') return '';
+  if (
+    env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off' ||
+    (routeBySession && !sessionMailEnabled(env, sessionId))
+  )
+    return '';
   const found = await unreadOrNull({ env, fetchImpl, sessionId });
   if (found === null) return '';
   const { kid, taken, instance } = found;

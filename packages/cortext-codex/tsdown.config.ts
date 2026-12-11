@@ -14,5 +14,6 @@ const shared = {
 // Separate entries keep the reviewed artifacts self-contained in plugin caches.
 export default defineConfig([
   { ...shared, outDir: 'hooks', entry: { cortext: 'src/hook-entry.js' } },
-  { ...shared, outDir: 'bin', entry: { 'substrate-mcp': 'src/mcp-entry.js' } }
+  { ...shared, outDir: 'bin', entry: { 'substrate-mcp': 'src/mcp-entry.js' } },
+  { ...shared, outDir: 'bin', entry: { 'cortext-mail': 'src/mail-entry.js' } }
 ]);

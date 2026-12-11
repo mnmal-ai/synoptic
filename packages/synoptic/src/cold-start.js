@@ -20,7 +20,8 @@ import { runHostChecks } from './host-checks.js';
 import { buildHostInstallRecord } from './host-install.js';
 import { reportHostInstall, reportHostWithChecks } from './host-report.js';
 import { importResolutionWarning } from './import-resolve.js';
-import { loadInbox, renderInbox } from './inbox.js';
+import { loadInbox, renderInbox, unreadCount } from './inbox.js';
+import { sessionMailDisposition } from './inbox-push.js';
 import { renderRuleIndex } from './index-render.js';
 import { createProjectionAudit } from './projection-audit.js';
 import { projectWhere } from './scope.js';
@@ -207,8 +208,19 @@ export async function runColdStart(opts) {
     // rules query propagates to the catch below, which renders the offline
     // comment, because a server that cannot answer it has nothing to say.
     const inboxP = (async () => {
+      const route =
+        harness === 'codex' || harness === 'claude-code' || harness === 'hook'
+          ? sessionMailDisposition(env, sessionId)
+          : 'allowed';
+      if (route === 'muted') return '';
       try {
         const messages = await loadInbox({ substrateUrl, namespace, agentKid, fetchImpl });
+        if (route === 'routed') {
+          const count = messages?.length ?? 0;
+          return count > 0
+            ? `Agent mail: ${unreadCount(count)} unread, routed to session ${env.SYNOPTIC_INBOX_SESSION.trim()}. Change SYNOPTIC_INBOX_SESSION if that session has ended.`
+            : '';
+        }
         return renderInbox(messages ?? [], {
           ns: namespace,
           instance: sessionInstance(sessionId)

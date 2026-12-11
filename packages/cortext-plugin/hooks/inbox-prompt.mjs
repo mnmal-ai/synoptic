@@ -709,6 +709,15 @@ function sanitizeText(text) {
 	}
 	return result;
 }
+function sessionMailDisposition(env, sessionId) {
+	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+	if (target === "off" || muted.includes(sessionId)) return "muted";
+	return target && target !== sessionId ? "routed" : "allowed";
+}
+function sessionMailEnabled(env, sessionId) {
+	return sessionMailDisposition(env, sessionId) === "allowed";
+}
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
 	return {
@@ -980,8 +989,8 @@ async function unreadOrNull({ env, fetchImpl, sessionId = null }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ env, fetchImpl = substrateFetch, sessionId = null }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off") return "";
+async function promptHookContext({ sessionId = null, routeBySession = false, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || routeBySession && !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl,
@@ -1019,6 +1028,9 @@ const LOCAL_ENV_KEYS = [
 	"SYNOPTIC_AGENT_NAMESPACES",
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
+	"SYNOPTIC_INBOX_PREVIEW_CHARS",
+	"SYNOPTIC_INBOX_SESSION",
+	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",
 	"SYNOPTIC_INBOX_PROMPT_CHECK",
 	"SYNOPTIC_INBOX_PUSH",
@@ -1162,11 +1174,13 @@ function sessionRoot(start) {
 //#endregion
 //#region ../synoptic/src/inbox-prompt-entry.js
 try {
-	const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(process.cwd()) });
+	const input = await readHookStdin(2e3);
+	const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+	const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(cwd) });
 	const auth = createAgentAuth(env);
 	if (auth.warning !== null) process.stderr.write(auth.warning);
-	const input = await readHookStdin(2e3);
 	const out = await promptHookContext({
+		routeBySession: true,
 		sessionId: typeof input?.session_id === "string" ? input.session_id : null,
 		env,
 		fetchImpl: makeSignedFetch(auth.getAuthHeader)

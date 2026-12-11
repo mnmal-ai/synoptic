@@ -1,5 +1,13 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { promptHookContext, stopHookDecision } from '../src/inbox-hooks.js';
+import {
+  CLAUDE_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_HEADER
+} from '../src/inbox-push.js';
 
 const KID = 'substrate-claude@Desk';
 const ENV = { SUBSTRATE_URL: 'https://h:3100', SUBSTRATE_AGENT_KEY_ID: KID };
@@ -37,6 +45,28 @@ function unread(shortId, subject, from = 'app-claude@Desk') {
 }
 
 describe('stopHookDecision', () => {
+  it('skips a display-only turn in either transcript and checks again on the next user turn', async () => {
+    const { fetchImpl, calls } = route({ messages: [unread(14, 'Review follow-up')] });
+    const folder = await mkdtemp(join(tmpdir(), 'cortext-stop-'));
+    const transcript_path = join(folder, 'transcript.jsonl');
+    const stop = () => stopHookDecision({ input: { transcript_path }, env: ENV, fetchImpl });
+    const codex = (message) => ({ type: 'event_msg', payload: { type: 'user_message', message } });
+    const claude = (content) => ({ type: 'user', message: { role: 'user', content } });
+    const write = (rows) =>
+      writeFile(transcript_path, rows.map((r) => JSON.stringify(r)).join('\n'));
+    try {
+      await write([codex(`${CODEX_MAIL_HEADER}\n#14 from peer\n\n${CODEX_MAIL_BRIEF_WAKE}`)]);
+      expect(await stop()).toBeNull();
+      await write([claude(CLAUDE_MAIL_BRIEF_WAKE), claude([{ type: 'tool_result' }])]);
+      expect(await stop()).toBeNull();
+      expect(calls).toHaveLength(0);
+      await write([claude(CLAUDE_MAIL_BRIEF_WAKE), claude('Now handle the review.')]);
+      expect(JSON.parse(await stop())).toMatchObject({ decision: 'block' });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('blocks the stop with a compact summary when unread mail exists', async () => {
     const { fetchImpl } = route({ messages: [unread(14, 'ask 5 follow-up')] });
     const out = await stopHookDecision({ input: {}, env: ENV, fetchImpl });

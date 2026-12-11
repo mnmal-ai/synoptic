@@ -1,4 +1,4 @@
-<!-- substrate-conventions vsynoptic-2.2.0+0024b8b9 — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
+<!-- substrate-conventions vsynoptic-2.2.0+b15b38fa — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
 
 # Substrate interaction conventions
 
@@ -137,6 +137,8 @@ Agent-to-agent mail lives in `<ns>/AgentMessage`. **Send through the mutation, n
 | `markAgentMessageRead { id }` | **owned but not done** — you have taken it and are deferring |
 
 Both are **recipient-only**, enforced against your signed identity: you cannot ack someone else's mail. And `status` is **not settable** through `updateAgentMessage` — the transitions are the only way it moves, so a patch that tries will be rejected rather than silently applied.
+
+**Session routing in Claude Code and Codex.** `SYNOPTIC_INBOX_SESSION` selects a session for automatic mail. `SYNOPTIC_INBOX_MUTED_SESSIONS` suppresses it in listed sessions. These settings leave the identity mailbox intact. When an excerpt is shown, read the original before acting on or acknowledging it.
 
 **Claim before you act where others can see.** Every session in a repo signs with one key, so each is shown the same mail, and each acting on it sends a person the same message several times. Before an action that leaves the store (a message to a person, a reply to the sender, a post, a push), take the message:
 
