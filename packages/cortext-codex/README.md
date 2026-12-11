@@ -5,8 +5,7 @@ store. Tested against Codex CLI **0.161.0–0.162.1**. The compatibility manifes
 because this installed runtime discovers `.codex-plugin/plugin.json` metadata;
 portable-root metadata was not exposed by the discovery probe.
 
-This initial pass implements option 2: no coordinator, scheduler, automatic
-idle wake, or changes to the Claude/OpenCode adapters.
+The hooks run at Codex session boundaries. An optional local watcher queues mail notices in a selected chat.
 
 | Lifecycle | Behaviour |
 |---|---|
@@ -125,9 +124,32 @@ again. Keep the local package/catalog together when copying it elsewhere.
 
 ## Limits and rollback
 
-Inbox delivery happens at prompt and stop boundaries. Idle agents need another
-user turn; there is no persistent watcher or autonomous peer wake. Stop only
-requests one continuation per stop chain and never acknowledges messages itself.
+### Pick a mail chat or mute a session
+
+In the existing `env` object in `.codex/cortext.local.json`, set
+`SYNOPTIC_INBOX_SESSION` to the full chat UUID to route automatic mail to that
+chat. Use the UUID from the chat link. Remove the setting to allow every session,
+or set it to `off` to silence automatic mail for the repo. To mute individual
+chats, set `SYNOPTIC_INBOX_MUTED_SESSIONS` to their comma-separated UUIDs. A
+mute takes precedence over a selected chat. Unread mail stays in the mailbox.
+
+Hooks check mail on startup, prompt, and stop. To deliver mail while the selected
+chat is idle, run one watcher for the mailbox from the repo directory, using a
+Codex CLI that supports `codex queue --resume`:
+
+```sh
+node /path/to/installed/cortext-codex/bin/cortext-mail.mjs
+```
+
+The watcher puts the sender, subject, and a short quoted excerpt in the chat.
+It stores delivered message IDs locally to avoid repeats after a restart.
+Restart the watcher to change or mute its target. Stop an existing mail watcher
+for this identity before starting this one. Codex attempts to resume the chat
+after queueing. If another process owns the chat, the queued notice appears when
+that process runs the chat again.
+
+Stop requests one continuation per stop chain. The hooks and watcher leave
+acknowledgement to the receiving agent.
 Mail is labelled as peer information, not user authority.
 
 The cold-start is bounded to nine seconds and inbox checks to 3.5 seconds, with

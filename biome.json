@@ -11,6 +11,7 @@
       "!**/bin/prune-cache.mjs",
       "!**/bin/onboard.mjs",
       "!**/bin/substrate-mcp.mjs",
+      "!**/bin/cortext-mail.mjs",
       "!**/*.tsbuildinfo",
       "!**/config.schema.json",
       "!**/release-surface.json"

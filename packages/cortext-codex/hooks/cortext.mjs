@@ -88,7 +88,10 @@ const LOCAL_KEYS = /* @__PURE__ */ new Set([
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
 	"SYNOPTIC_HOST_REPORT",
+	"SYNOPTIC_INBOX_SESSION",
+	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",
+	"SYNOPTIC_INBOX_EXTERNAL_PUSH_FROM",
 	"SYNOPTIC_INBOX_PROMPT_CHECK"
 ]);
 /**
@@ -1713,6 +1716,12 @@ function sanitizeText(text) {
 	}
 	return result;
 }
+function sessionMailEnabled(env, sessionId) {
+	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+	if (target === "off" || target && target !== sessionId) return false;
+	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
+}
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
 	return {
@@ -3252,6 +3261,7 @@ async function runColdStart(opts) {
 	}) : null;
 	try {
 		const inboxP = (async () => {
+			if (!sessionMailEnabled(env, sessionId)) return "";
 			try {
 				const messages = await loadInbox({
 					substrateUrl,
@@ -3413,7 +3423,7 @@ async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
 * null to allow the stop silently. Never throws.
 */
 async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
-	if (input?.stop_hook_active === true) return null;
+	if (input?.stop_hook_active === true || !sessionMailEnabled(env, input?.session_id)) return null;
 	const nudge = await inboxStopNudge({
 		env,
 		fetchImpl
@@ -3427,8 +3437,8 @@ async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ env, fetchImpl = substrateFetch }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off") return "";
+async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl
@@ -3498,6 +3508,7 @@ async function handleHook(input, config, { fetchImpl = substrateFetch, coldStart
 		let context;
 		if (event === "UserPromptSubmit") {
 			context = await promptHookContext({
+				sessionId: input.session_id ?? null,
 				env,
 				fetchImpl: signedFetch
 			});

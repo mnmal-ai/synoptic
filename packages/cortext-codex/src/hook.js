@@ -63,7 +63,11 @@ export async function handleHook(
     }
     let context;
     if (event === 'UserPromptSubmit') {
-      context = await promptHookContext({ env, fetchImpl: signedFetch });
+      context = await promptHookContext({
+        sessionId: input.session_id ?? null,
+        env,
+        fetchImpl: signedFetch
+      });
       if (context) context = `${MAIL_POLICY}\n${context}`;
     } else {
       const namespace = env.SUBSTRATE_NAMESPACE ?? 'cortext';

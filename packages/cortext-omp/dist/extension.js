@@ -7029,12 +7029,12 @@ function stripBodyControls(body) {
 	return out;
 }
 /** The row appended to the session. "signed by": createdBy names the key, never who acted. */
-function renderPushRow(m, ns = "cortext") {
+function renderPushRow(m, ns = "cortext", previewLength) {
 	const at = m.createdAt ? ` · ${m.createdAt.slice(0, 10)}` : "";
 	const sanitized = {
 		...m,
 		subject: sanitizeText(m.subject),
-		body: stripBodyControls(m.body),
+		body: previewLength === void 0 ? stripBodyControls(m.body) : mailExcerpt(m.body, previewLength),
 		from: sanitizeText(m.from),
 		external: m.external ? {
 			...m.external,
@@ -7076,6 +7076,17 @@ function createBudget({ perHour, perThread }) {
 		});
 		return true;
 	} };
+}
+function mailExcerpt(value, limit) {
+	const text = sanitizeText(stripBodyControls(String(value ?? ""))).trim();
+	const clipped = Array.from(text).slice(0, limit).join("");
+	return clipped.length < text.length ? `${clipped}…` : clipped;
+}
+function sessionMailEnabled(env, sessionId) {
+	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+	if (target === "off" || target && target !== sessionId) return false;
+	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
 }
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
@@ -8412,6 +8423,7 @@ async function runColdStart(opts) {
 	}) : null;
 	try {
 		const inboxP = (async () => {
+			if (!sessionMailEnabled(env, sessionId)) return "";
 			try {
 				const messages = await loadInbox({
 					substrateUrl,
@@ -8572,8 +8584,8 @@ async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ env, fetchImpl = substrateFetch }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off") return "";
+async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl

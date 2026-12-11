@@ -21,6 +21,7 @@ import { buildHostInstallRecord } from './host-install.js';
 import { reportHostInstall, reportHostWithChecks } from './host-report.js';
 import { importResolutionWarning } from './import-resolve.js';
 import { loadInbox, renderInbox } from './inbox.js';
+import { sessionMailEnabled } from './inbox-push.js';
 import { renderRuleIndex } from './index-render.js';
 import { createProjectionAudit } from './projection-audit.js';
 import { projectWhere } from './scope.js';
@@ -207,6 +208,7 @@ export async function runColdStart(opts) {
     // rules query propagates to the catch below, which renders the offline
     // comment, because a server that cannot answer it has nothing to say.
     const inboxP = (async () => {
+      if (!sessionMailEnabled(env, sessionId)) return '';
       try {
         const messages = await loadInbox({ substrateUrl, namespace, agentKid, fetchImpl });
         return renderInbox(messages ?? [], { ns: namespace });

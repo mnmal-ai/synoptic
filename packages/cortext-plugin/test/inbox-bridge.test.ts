@@ -176,6 +176,18 @@ test('mid-turn mail is appended and nothing is submitted', async ($, on) => {
   expect(h.submitted).toEqual([]);
 });
 
+test('a muted session does not spawn a watcher or append mail', async ($, on) => {
+  const h = harness(on, [[LIVE(), msg(1)]], {
+    env: { SYNOPTIC_INBOX_MUTED_SESSIONS: '1a2b3c4d-0000-0000-0000-000000000000' }
+  });
+  await start($, h);
+  expect(h.spawns.filter((args) => args.some((arg) => arg.endsWith('/inbox-watch.mjs')))).toEqual(
+    []
+  );
+  expect(h.appended).toEqual([]);
+  expect(h.submitted).toEqual([]);
+});
+
 test('idle mail wakes once per burst when wake is on', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1), msg(2)]]);
   await start($, h);

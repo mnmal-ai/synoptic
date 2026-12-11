@@ -5,6 +5,7 @@ import {
   laterCursor,
   lineSplitter,
   renderPushRow,
+  sessionMailEnabled,
   urgentNotice
 } from '../../synoptic/src/inbox-push.js';
 import type { InboxMessage, WatchEvent } from '../types';
@@ -24,7 +25,8 @@ import { newTodosPane, registerTodos, startTodos } from './todos-pane.js';
 const DELIVERED = { plugin: 'cortext', key: 'inboxDelivered' } as const;
 const CURSOR = { plugin: 'cortext', key: 'inboxCursor' } as const;
 const PROMPT_ORIG = { plugin: 'cortext', key: 'inboxPromptCheckOrig' } as const;
-const WAKE = 'New agent mail is above. Read it before continuing.';
+const WAKE =
+  'New agent mail is above. Briefly tell the user what changed, what you handled, and any open questions. Read the full mail if needed.';
 const GRACE_MS = 20_000;
 const RESPAWN_MS = 5_000;
 const RESPAWN_MAX_MS = 300_000;
@@ -90,7 +92,7 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
   await $.session.append({
-    message: { type: 'user', content: [{ type: 'text', text: renderPushRow(m, b.ns) }] }
+    message: { type: 'user', content: [{ type: 'text', text: renderPushRow(m, b.ns, 600) }] }
   });
   if (!m.fromSelf)
     await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external), m.subject, m.body ?? '');
@@ -159,6 +161,15 @@ export const register: Register = (on) => {
         to: 'debug'
       })
     );
+    const route = {
+      SYNOPTIC_INBOX_SESSION: await $.env.get('SYNOPTIC_INBOX_SESSION'),
+      SYNOPTIC_INBOX_MUTED_SESSIONS: await $.env.get('SYNOPTIC_INBOX_MUTED_SESSIONS')
+    };
+    if (
+      (route.SYNOPTIC_INBOX_SESSION || route.SYNOPTIC_INBOX_MUTED_SESSIONS) &&
+      !sessionMailEnabled(route, await $.session.id())
+    )
+      return started;
     b.interactive = e.isInteractive;
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
     const bootAt = await $.clock.now();

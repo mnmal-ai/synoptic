@@ -1414,6 +1414,12 @@ function sanitizeText(text) {
 	}
 	return result;
 }
+function sessionMailEnabled(env, sessionId) {
+	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+	if (target === "off" || target && target !== sessionId) return false;
+	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
+}
 
 //#endregion
 //#region ../synoptic/src/audit/mcp-json.js
@@ -3108,6 +3114,7 @@ async function runColdStart(opts) {
 	}) : null;
 	try {
 		const inboxP = (async () => {
+			if (!sessionMailEnabled(env, sessionId)) return "";
 			try {
 				const messages = await loadInbox({
 					substrateUrl,
@@ -3208,6 +3215,8 @@ const LOCAL_ENV_KEYS = [
 	"SYNOPTIC_AGENT_NAMESPACES",
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
+	"SYNOPTIC_INBOX_SESSION",
+	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",
 	"SYNOPTIC_INBOX_PROMPT_CHECK",
 	"SYNOPTIC_INBOX_PUSH",

@@ -17,7 +17,7 @@
 
 import { substrateFetch } from '@mnmal-ai/substrate/client';
 import { loadInbox, unreadCount } from './inbox.js';
-import { fromRow, isHeld, readInboxKnobs, sanitizeText } from './inbox-push.js';
+import { fromRow, isHeld, readInboxKnobs, sanitizeText, sessionMailEnabled } from './inbox-push.js';
 
 const LIST_CAP = 5;
 const SUBJECT_CAP = 120;
@@ -107,7 +107,7 @@ export async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
  * null to allow the stop silently. Never throws.
  */
 export async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
-  if (input?.stop_hook_active === true) return null;
+  if (input?.stop_hook_active === true || !sessionMailEnabled(env, input?.session_id)) return null;
   const nudge = await inboxStopNudge({ env, fetchImpl });
   return nudge === null ? null : JSON.stringify({ decision: 'block', reason: nudge.reason });
 }
@@ -116,8 +116,8 @@ export async function stopHookDecision({ input, env, fetchImpl = substrateFetch 
  * UserPromptSubmit context. Returns the context string to print (empty for
  * nothing). Never throws, never blocks.
  */
-export async function promptHookContext({ env, fetchImpl = substrateFetch }) {
-  if (env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off') return '';
+export async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
+  if (env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off' || !sessionMailEnabled(env, sessionId)) return '';
   const found = await unreadOrNull({ env, fetchImpl });
   if (found === null) return '';
   const { kid } = found;

@@ -587,6 +587,29 @@ function makeSignedFetch(getAuthHeader, fetchImpl = substrateFetch) {
 }
 
 //#endregion
+//#region ../synoptic/src/hook-io.js
+async function readHookStdin(timeoutMs = 100) {
+	if (process.stdin.isTTY) return {};
+	const raw = await new Promise((resolve) => {
+		let data = "";
+		const t = setTimeout(() => resolve(data), timeoutMs);
+		process.stdin.on("data", (c) => {
+			data += c;
+		});
+		process.stdin.on("end", () => {
+			clearTimeout(t);
+			resolve(data);
+		});
+	});
+	try {
+		const parsed = JSON.parse(raw || "{}");
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+//#endregion
 //#region ../synoptic/src/inbox-push.js
 /**
 * Fields a relayed message adds to an AgentMessage row. Projected on every inbox read: a server that
@@ -656,6 +679,12 @@ function sanitizeText(text) {
 		result += code <= 31 || code === 127 || code === 133 || code === 8232 || code === 8233 ? " " : str[i];
 	}
 	return result;
+}
+function sessionMailEnabled(env, sessionId) {
+	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+	if (target === "off" || target && target !== sessionId) return false;
+	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
 }
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
@@ -897,8 +926,8 @@ async function unreadOrNull({ env, fetchImpl }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ env, fetchImpl = substrateFetch }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off") return "";
+async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl
@@ -935,6 +964,8 @@ const LOCAL_ENV_KEYS = [
 	"SYNOPTIC_AGENT_NAMESPACES",
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
+	"SYNOPTIC_INBOX_SESSION",
+	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",
 	"SYNOPTIC_INBOX_PROMPT_CHECK",
 	"SYNOPTIC_INBOX_PUSH",
@@ -1078,10 +1109,13 @@ function sessionRoot(start) {
 //#endregion
 //#region ../synoptic/src/inbox-prompt-entry.js
 try {
-	const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(process.cwd()) });
+	const input = await readHookStdin(2e3);
+	const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+	const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(cwd) });
 	const auth = createAgentAuth(env);
 	if (auth.warning !== null) process.stderr.write(auth.warning);
 	const out = await promptHookContext({
+		sessionId: input?.session_id ?? null,
 		env,
 		fetchImpl: makeSignedFetch(auth.getAuthHeader)
 	});

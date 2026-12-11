@@ -158,12 +158,13 @@ function stripBodyControls(body) {
 }
 
 /** The row appended to the session. "signed by": createdBy names the key, never who acted. */
-export function renderPushRow(m, ns = 'cortext') {
+export function renderPushRow(m, ns = 'cortext', previewLength) {
   const at = m.createdAt ? ` · ${m.createdAt.slice(0, 10)}` : '';
   const sanitized = {
     ...m,
     subject: sanitizeText(m.subject),
-    body: stripBodyControls(m.body),
+    body:
+      previewLength === undefined ? stripBodyControls(m.body) : mailExcerpt(m.body, previewLength),
     from: sanitizeText(m.from),
     external: m.external ? { ...m.external, domain: sanitizeText(m.external.domain) } : null,
     tags: Array.isArray(m.tags) ? m.tags.map(sanitizeText) : m.tags
@@ -251,6 +252,22 @@ export function laterCursor(cursor, createdAt) {
   if (Number.isNaN(next)) return cursor;
   const prev = Date.parse(cursor);
   return Number.isNaN(prev) || next > prev ? createdAt : cursor;
+}
+
+export function mailExcerpt(value, limit) {
+  const text = sanitizeText(stripBodyControls(String(value ?? ''))).trim();
+  const clipped = Array.from(text).slice(0, limit).join('');
+  return clipped.length < text.length ? `${clipped}…` : clipped;
+}
+
+export function sessionMailEnabled(env, sessionId) {
+  const target = env.SYNOPTIC_INBOX_SESSION?.trim();
+  const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (target === 'off' || (target && target !== sessionId)) return false;
+  return muted.length === 0 || (Boolean(sessionId) && !muted.includes(sessionId));
 }
 
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
