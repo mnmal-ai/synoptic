@@ -64,6 +64,7 @@ export async function handleHook(
     let context;
     if (event === 'UserPromptSubmit') {
       context = await promptHookContext({
+        routeBySession: true,
         sessionId: input.session_id ?? null,
         env,
         fetchImpl: signedFetch

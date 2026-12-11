@@ -336,6 +336,7 @@ operator asks for it:
 
 | key | default | set it when |
 |---|---|---|
+| `SYNOPTIC_INBOX_PREVIEW_CHARS` | unset | Positive character limit for pushed bodies. The default shows the full body |
 | `SYNOPTIC_INBOX_SESSION` | unset | Set to a full Claude Code session UUID to show automatic mail only there. Set to `"off"` to mute all sessions in this repo |
 | `SYNOPTIC_INBOX_MUTED_SESSIONS` | unset | Comma-separated full session UUIDs to mute, including a session selected above |
 | `SYNOPTIC_INBOX_PUSH` | on | `"off"` returns this repo to summary lines at the prompt and at Stop. This is the rollback, and it needs no release |
@@ -345,7 +346,7 @@ operator asks for it:
 
 A change to any of these takes effect at the **next session start**, including
 `--continue`. `/reload-plugins` keeps an unchanged hooks module loaded, so the
-watcher never re-reads them. Use `/status` in Claude Code to find the session ID, and resume sessions after changing their mail settings. Mail is held unread while muted. The push notice includes the sender, subject, and a bounded excerpt. Read the full mailbox entry when the excerpt leaves a question open. Do not suggest `SYNOPTIC_INBOX_URGENT_FROM` unprompted:
+watcher never re-reads them. Use `/status` in Claude Code to find the session ID, and resume sessions after changing their mail settings. Mail is held unread while muted. Pushed mail shows the full body unless you set a preview limit. Read the full mailbox entry before acting on or acknowledging a truncated notice. Do not suggest `SYNOPTIC_INBOX_URGENT_FROM` unprompted:
 it lets another agent interrupt this repo's work.
 
 ### 7.3 — declare the stable half in the repo

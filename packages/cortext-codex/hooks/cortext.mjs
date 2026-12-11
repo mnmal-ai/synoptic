@@ -1716,11 +1716,14 @@ function sanitizeText(text) {
 	}
 	return result;
 }
-function sessionMailEnabled(env, sessionId) {
+function sessionMailDisposition(env, sessionId) {
 	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
 	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-	if (target === "off" || target && target !== sessionId) return false;
-	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
+	if (target === "off" || muted.includes(sessionId)) return "muted";
+	return target && target !== sessionId ? "routed" : "allowed";
+}
+function sessionMailEnabled(env, sessionId) {
+	return sessionMailDisposition(env, sessionId) === "allowed";
 }
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
@@ -3261,7 +3264,8 @@ async function runColdStart(opts) {
 	}) : null;
 	try {
 		const inboxP = (async () => {
-			if (!sessionMailEnabled(env, sessionId)) return "";
+			const route = harness === "codex" || harness === "claude-code" || harness === "hook" ? sessionMailDisposition(env, sessionId) : "allowed";
+			if (route === "muted") return "";
 			try {
 				const messages = await loadInbox({
 					substrateUrl,
@@ -3269,6 +3273,10 @@ async function runColdStart(opts) {
 					agentKid,
 					fetchImpl
 				});
+				if (route === "routed") {
+					const count = messages?.length ?? 0;
+					return count > 0 ? `Agent mail: ${unreadCount(count)} unread, routed to session ${env.SYNOPTIC_INBOX_SESSION.trim()}. Change SYNOPTIC_INBOX_SESSION if that session has ended.` : "";
+				}
 				return renderInbox(messages ?? [], { ns: namespace });
 			} catch (err) {
 				return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
@@ -3437,8 +3445,8 @@ async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || !sessionMailEnabled(env, sessionId)) return "";
+async function promptHookContext({ sessionId = null, routeBySession = false, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || routeBySession && !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl
@@ -3508,6 +3516,7 @@ async function handleHook(input, config, { fetchImpl = substrateFetch, coldStart
 		let context;
 		if (event === "UserPromptSubmit") {
 			context = await promptHookContext({
+				routeBySession: true,
 				sessionId: input.session_id ?? null,
 				env,
 				fetchImpl: signedFetch

@@ -3,9 +3,11 @@ import test from 'node:test';
 import { sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
 import { handleHook } from '../src/hook.js';
 import { fromRow, renderMailNotice } from '../src/mail-entry.js';
+import { deliverMailTurn } from '../src/mail-turn.js';
 
 test('session opt-out and explicit target use exact session IDs', () => {
   assert.equal(sessionMailEnabled({}, undefined), true);
+  assert.equal(sessionMailEnabled({ SYNOPTIC_INBOX_MUTED_SESSIONS: 'a' }, null), true);
   assert.equal(sessionMailEnabled({ SYNOPTIC_INBOX_SESSION: 'off' }, 'a'), false);
   assert.equal(sessionMailEnabled({ SYNOPTIC_INBOX_MUTED_SESSIONS: 'a, b' }, 'b'), false);
   assert.equal(sessionMailEnabled({ SYNOPTIC_INBOX_MUTED_SESSIONS: 'a, b' }, 'ab'), true);
@@ -55,4 +57,44 @@ test('visible notice contains a bounded, quoted message excerpt and identifies r
   assert.match(notice, /Can you check the open question\?/);
   assert.match(notice, /…"/);
   assert.doesNotMatch(notice, /TAIL|relay@example.test/);
+});
+
+test('an active chat or a chat with another writer gets no queued or steered input', async () => {
+  for (const occupiedAt of ['thread/read', 'thread/resume']) {
+    const calls = [];
+    const delivered = await deliverMailTurn(
+      async (method) => {
+        calls.push(method);
+        if (method === 'thread/resume') throw new Error('thread has an active writer');
+        return { thread: { status: { type: occupiedAt === method ? 'active' : 'notLoaded' } } };
+      },
+      'example',
+      'Example content',
+      'message-id'
+    );
+    assert.equal(delivered, false);
+    assert.deepEqual(
+      calls,
+      occupiedAt === 'thread/read' ? ['thread/read'] : ['thread/read', 'thread/resume']
+    );
+  }
+});
+
+test('an idle chat receives the notice through a normal turn without a queue item', async () => {
+  const calls = [];
+  const delivered = await deliverMailTurn(
+    async (method, params) => {
+      calls.push([method, params]);
+      return { thread: { id: 'example', status: { type: 'idle' } } };
+    },
+    'example',
+    'Actual mail text',
+    'message-id'
+  );
+  assert.equal(delivered, true);
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    ['thread/read', 'thread/resume', 'turn/start']
+  );
+  assert.equal(calls[2][1].input[0].text, 'Actual mail text');
 });

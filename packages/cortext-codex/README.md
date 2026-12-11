@@ -134,19 +134,22 @@ chats, set `SYNOPTIC_INBOX_MUTED_SESSIONS` to their comma-separated UUIDs. A
 mute takes precedence over a selected chat. Unread mail stays in the mailbox.
 
 Hooks check mail on startup, prompt, and stop. To deliver mail while the selected
-chat is idle, run one watcher for the mailbox from the repo directory, using a
-Codex CLI that supports `codex queue --resume`:
+chat is idle, run one watcher for the mailbox from the repo directory while the
+local Codex app-server daemon is running:
 
 ```sh
 node /path/to/installed/cortext-codex/bin/cortext-mail.mjs
 ```
 
-The watcher puts the sender, subject, and a short quoted excerpt in the chat.
-It stores delivered message IDs locally to avoid repeats after a restart.
-Restart the watcher to change or mute its target. Stop an existing mail watcher
-for this identity before starting this one. Codex attempts to resume the chat
-after queueing. If another process owns the chat, the queued notice appears when
-that process runs the chat again.
+The watcher puts the sender, subject, and a short quoted excerpt into a turn
+once the selected chat is idle. While the chat is busy, the mail stays unread
+and no notice is added to the Codex prompt queue. Mail text goes over the local
+app-server socket. Delivered message IDs are stored per chat to avoid repeats
+after a watcher restart.
+
+Restart the watcher to change or mute its target. Run one watcher for this
+identity. Other sessions show an unread count at startup if mail is routed
+elsewhere. If a selected chat has ended, choose another or clear the setting.
 
 Stop requests one continuation per stop chain. The hooks and watcher leave
 acknowledgement to the receiving agent.

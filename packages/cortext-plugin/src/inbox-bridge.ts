@@ -4,6 +4,7 @@ import {
   createBudget,
   laterCursor,
   lineSplitter,
+  mailPreviewLength,
   renderPushRow,
   sessionMailEnabled,
   urgentNotice
@@ -26,7 +27,7 @@ const DELIVERED = { plugin: 'cortext', key: 'inboxDelivered' } as const;
 const CURSOR = { plugin: 'cortext', key: 'inboxCursor' } as const;
 const PROMPT_ORIG = { plugin: 'cortext', key: 'inboxPromptCheckOrig' } as const;
 const WAKE =
-  'New agent mail is above. Briefly tell the user what changed, what you handled, and any open questions. Read the full mail if needed.';
+  'New agent mail is above. Briefly summarize it for the user and call out open questions. Read the full mail before acting.';
 const GRACE_MS = 20_000;
 const RESPAWN_MS = 5_000;
 const RESPAWN_MAX_MS = 300_000;
@@ -38,6 +39,7 @@ type Bridge = {
   turnId: string | undefined;
   interactive: boolean;
   waking: boolean;
+  previewLength: number | undefined;
   wakeOn: boolean; // from the watcher's `live` line (D1: off by default)
   toolsInFlight: number;
   failedSpawns: number; // consecutive watcher exits with no `live`, for the respawn backoff
@@ -92,7 +94,10 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
   await $.session.append({
-    message: { type: 'user', content: [{ type: 'text', text: renderPushRow(m, b.ns, 600) }] }
+    message: {
+      type: 'user',
+      content: [{ type: 'text', text: renderPushRow(m, b.ns, b.previewLength) }]
+    }
   });
   if (!m.fromSelf)
     await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external), m.subject, m.body ?? '');
@@ -141,6 +146,7 @@ export const register: Register = (on) => {
     interactive: false,
     waking: false,
     wakeOn: false,
+    previewLength: undefined,
     toolsInFlight: 0,
     failedSpawns: 0,
     holding: false,
@@ -170,6 +176,7 @@ export const register: Register = (on) => {
       !sessionMailEnabled(route, await $.session.id())
     )
       return started;
+    b.previewLength = mailPreviewLength(await $.env.get('SYNOPTIC_INBOX_PREVIEW_CHARS'));
     b.interactive = e.isInteractive;
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
     const bootAt = await $.clock.now();

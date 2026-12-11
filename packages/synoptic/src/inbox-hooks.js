@@ -116,8 +116,17 @@ export async function stopHookDecision({ input, env, fetchImpl = substrateFetch 
  * UserPromptSubmit context. Returns the context string to print (empty for
  * nothing). Never throws, never blocks.
  */
-export async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
-  if (env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off' || !sessionMailEnabled(env, sessionId)) return '';
+export async function promptHookContext({
+  sessionId = null,
+  routeBySession = false,
+  env,
+  fetchImpl = substrateFetch
+}) {
+  if (
+    env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off' ||
+    (routeBySession && !sessionMailEnabled(env, sessionId))
+  )
+    return '';
   const found = await unreadOrNull({ env, fetchImpl });
   if (found === null) return '';
   const { kid } = found;

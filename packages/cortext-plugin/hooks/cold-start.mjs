@@ -1414,11 +1414,11 @@ function sanitizeText(text) {
 	}
 	return result;
 }
-function sessionMailEnabled(env, sessionId) {
+function sessionMailDisposition(env, sessionId) {
 	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
 	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-	if (target === "off" || target && target !== sessionId) return false;
-	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
+	if (target === "off" || muted.includes(sessionId)) return "muted";
+	return target && target !== sessionId ? "routed" : "allowed";
 }
 
 //#endregion
@@ -3114,7 +3114,8 @@ async function runColdStart(opts) {
 	}) : null;
 	try {
 		const inboxP = (async () => {
-			if (!sessionMailEnabled(env, sessionId)) return "";
+			const route = harness === "codex" || harness === "claude-code" || harness === "hook" ? sessionMailDisposition(env, sessionId) : "allowed";
+			if (route === "muted") return "";
 			try {
 				const messages = await loadInbox({
 					substrateUrl,
@@ -3122,6 +3123,10 @@ async function runColdStart(opts) {
 					agentKid,
 					fetchImpl
 				});
+				if (route === "routed") {
+					const count = messages?.length ?? 0;
+					return count > 0 ? `Agent mail: ${unreadCount(count)} unread, routed to session ${env.SYNOPTIC_INBOX_SESSION.trim()}. Change SYNOPTIC_INBOX_SESSION if that session has ended.` : "";
+				}
 				return renderInbox(messages ?? [], { ns: namespace });
 			} catch (err) {
 				return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
@@ -3215,6 +3220,7 @@ const LOCAL_ENV_KEYS = [
 	"SYNOPTIC_AGENT_NAMESPACES",
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
+	"SYNOPTIC_INBOX_PREVIEW_CHARS",
 	"SYNOPTIC_INBOX_SESSION",
 	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",

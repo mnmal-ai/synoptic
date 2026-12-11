@@ -188,6 +188,16 @@ test('a muted session does not spawn a watcher or append mail', async ($, on) =>
   expect(h.submitted).toEqual([]);
 });
 
+test('a configured preview preserves lines and names the full body length', async ($, on) => {
+  const h = harness(on, [[LIVE(), msg(1, { body: 'one\ntwo\nthree' })]], {
+    env: { SYNOPTIC_INBOX_PREVIEW_CHARS: '8' }
+  });
+  await start($, h);
+  expect(h.appended[0]).toContain('> one\n> two');
+  expect(h.appended[0]).toContain('Excerpt of a 13-character message');
+  expect(h.appended[0]).not.toContain('three');
+});
+
 test('idle mail wakes once per burst when wake is on', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1), msg(2)]]);
   await start($, h);

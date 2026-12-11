@@ -19,6 +19,7 @@ try {
   // fire, where a harness surfaces it without spending context.
   if (auth.warning !== null) process.stderr.write(auth.warning);
   const out = await promptHookContext({
+    routeBySession: true,
     sessionId: input?.session_id ?? null,
     env,
     fetchImpl: makeSignedFetch(auth.getAuthHeader)

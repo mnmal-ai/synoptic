@@ -680,11 +680,14 @@ function sanitizeText(text) {
 	}
 	return result;
 }
-function sessionMailEnabled(env, sessionId) {
+function sessionMailDisposition(env, sessionId) {
 	const target = env.SYNOPTIC_INBOX_SESSION?.trim();
 	const muted = (env.SYNOPTIC_INBOX_MUTED_SESSIONS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-	if (target === "off" || target && target !== sessionId) return false;
-	return muted.length === 0 || Boolean(sessionId) && !muted.includes(sessionId);
+	if (target === "off" || muted.includes(sessionId)) return "muted";
+	return target && target !== sessionId ? "routed" : "allowed";
+}
+function sessionMailEnabled(env, sessionId) {
+	return sessionMailDisposition(env, sessionId) === "allowed";
 }
 /** D5 switches. PUSH defaults on, WAKE defaults OFF (D1 — on only after the live check). */
 function readInboxKnobs(env) {
@@ -926,8 +929,8 @@ async function unreadOrNull({ env, fetchImpl }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ sessionId = null, env, fetchImpl = substrateFetch }) {
-	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || !sessionMailEnabled(env, sessionId)) return "";
+async function promptHookContext({ sessionId = null, routeBySession = false, env, fetchImpl = substrateFetch }) {
+	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off" || routeBySession && !sessionMailEnabled(env, sessionId)) return "";
 	const found = await unreadOrNull({
 		env,
 		fetchImpl
@@ -964,6 +967,7 @@ const LOCAL_ENV_KEYS = [
 	"SYNOPTIC_AGENT_NAMESPACES",
 	"SYNOPTIC_PROJECT_SCOPE",
 	"SYNOPTIC_COLD_START_MAX_BYTES",
+	"SYNOPTIC_INBOX_PREVIEW_CHARS",
 	"SYNOPTIC_INBOX_SESSION",
 	"SYNOPTIC_INBOX_MUTED_SESSIONS",
 	"SYNOPTIC_INBOX_STOP_CHECK",
@@ -1115,6 +1119,7 @@ try {
 	const auth = createAgentAuth(env);
 	if (auth.warning !== null) process.stderr.write(auth.warning);
 	const out = await promptHookContext({
+		routeBySession: true,
 		sessionId: input?.session_id ?? null,
 		env,
 		fetchImpl: makeSignedFetch(auth.getAuthHeader)
