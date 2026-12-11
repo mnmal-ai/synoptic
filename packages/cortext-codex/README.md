@@ -144,12 +144,15 @@ node /path/to/installed/cortext-codex/bin/cortext-mail.mjs
 The watcher puts the sender, subject, and a short quoted excerpt into a turn
 once the selected chat is idle. While the chat is busy, the mail stays unread
 and no notice is added to the Codex prompt queue. Mail text goes over the local
-app-server socket. Delivered message IDs are stored per chat to avoid repeats
-after a watcher restart.
+app-server socket. If the desktop still owns an idle chat, the watcher waits and
+the session’s prompt and stop hooks can surface the mail. The watcher allows
+at most six automatic turns in a rolling hour and two per reply group. The
+local state carries those limits and delivered IDs across restarts.
 
 Restart the watcher to change or mute its target. Run one watcher for this
 identity. Other sessions show an unread count at startup if mail is routed
-elsewhere. If a selected chat has ended, choose another or clear the setting.
+elsewhere. A chat that is already open sees this count when it next resumes.
+If a selected chat has ended, choose another or clear the setting.
 
 Stop requests one continuation per stop chain. The hooks and watcher leave
 acknowledgement to the receiving agent.

@@ -5687,6 +5687,7 @@ function fromRow(row) {
 	};
 }
 const URGENT_TAG = "priority:urgent";
+const HOUR_MS = 36e5;
 const asciiLower = (v) => v.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 /**
 * Mail from another server is held (not pushed mid-turn, no wake) unless `externalPushFrom` lifts it.
@@ -5749,6 +5750,30 @@ function stripBodyControls(body) {
 		} else if (code === 10 || !(code <= 31 || code >= 127 && code <= 159)) out += body[i];
 	}
 	return out;
+}
+/**
+* Rolling-hour budget, optionally capped per thread (`inReplyTo ?? id`). A refused take spends nothing.
+* @param {{ perHour: number, perThread?: number }} limits
+*/
+function createBudget({ perHour, perThread, history = [] }) {
+	/** @type {{ at: number, thread: string }[]} */
+	let spent = [...history];
+	function available(m, nowMs) {
+		spent = spent.filter((s) => nowMs - s.at < HOUR_MS);
+		const thread = m.inReplyTo ?? m.id;
+		return spent.length < perHour && (perThread === void 0 || spent.filter((s) => s.thread === thread).length < perThread);
+	}
+	return {
+		available,
+		take(m, nowMs) {
+			if (!available(m, nowMs)) return false;
+			spent.push({
+				at: nowMs,
+				thread: m.inReplyTo ?? m.id
+			});
+			return true;
+		}
+	};
 }
 function mailExcerpt(value, limit) {
 	const text = sanitizeText(stripBodyControls(String(value ?? ""))).trim();
@@ -9986,7 +10011,7 @@ function renderMailNotice(message) {
 		`#${message.shortId} from ${origin}${relay} — ${JSON.stringify(mailExcerpt(message.subject, 160))}`,
 		`Message${boundary}: ${JSON.stringify(mailExcerpt(message.body, 600))}`,
 		"",
-		"Read the original mail by its Cortext number. Give the user the substance and any unresolved questions. This notification does not ask you to take unrelated action."
+		"Read the original mail by its Cortext number. Give the user the substance and any unresolved questions. Summarize only for this notice. Leave actions and acknowledgements to the session handling the work."
 	].join("\n");
 }
 async function main() {
@@ -10012,7 +10037,19 @@ async function main() {
 		thread
 	])).digest("hex");
 	const db = new DatabaseSync(join(dir, `${key}.sqlite`));
-	db.exec("CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY)");
+	db.exec(`
+    CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS wakes (at INTEGER NOT NULL, thread TEXT NOT NULL)
+  `);
+	const pruneWakes = db.prepare("DELETE FROM wakes WHERE at <= ?");
+	const recordWake = db.prepare("INSERT INTO wakes VALUES (?, ?)");
+	const hourMs = 36e5;
+	pruneWakes.run(Date.now() - hourMs);
+	const budget = createBudget({
+		perHour: 6,
+		perThread: 2,
+		history: db.prepare("SELECT at, thread FROM wakes").all()
+	});
 	const seen = db.prepare("SELECT 1 FROM delivered WHERE id = ?");
 	const record = db.prepare("INSERT OR IGNORE INTO delivered VALUES (?)");
 	const pending = /* @__PURE__ */ new Map();
@@ -10023,8 +10060,20 @@ async function main() {
 	let delivery;
 	async function drain() {
 		let wait = 5e3;
+		let reportedBudget = false;
 		while (pending.size && !signal.aborted) {
-			const batch = [...pending.entries()].slice(0, 4);
+			const candidates = [...pending.entries()];
+			const now = Date.now();
+			const trigger = candidates.find(([, message]) => budget.available(message, now));
+			if (!trigger) {
+				if (!reportedBudget) console.error("Cortext mail wake limit reached. Mail remains unread.");
+				reportedBudget = true;
+				await setTimeout$1(6e4, void 0, { signal });
+				continue;
+			}
+			reportedBudget = false;
+			const [triggerId, message] = trigger;
+			const batch = [trigger, ...candidates.filter(([id]) => id !== triggerId).slice(0, 3)];
 			try {
 				if (!await startMailTurn({
 					socketPath,
@@ -10036,6 +10085,10 @@ async function main() {
 					await setTimeout$1(15e3, void 0, { signal });
 					continue;
 				}
+				const startedAt = Date.now();
+				budget.take(message, startedAt);
+				recordWake.run(startedAt, message.inReplyTo ?? message.id);
+				pruneWakes.run(startedAt - hourMs);
 				for (const [id] of batch) {
 					record.run(id);
 					pending.delete(id);
@@ -10063,7 +10116,7 @@ async function main() {
 			emit(event) {
 				if (event.type === "handled") pending.delete(event.id);
 				if (event.type === "status") console.error(`Cortext mail watcher: ${event.state}`);
-				if (event.type !== "message" || event.held || seen.get(event.id)) return;
+				if (event.type !== "message" || event.held || event.fromSelf || seen.get(event.id)) return;
 				pending.set(event.id, event);
 				delivery ??= drain().catch(() => {}).finally(() => {
 					delivery = void 0;

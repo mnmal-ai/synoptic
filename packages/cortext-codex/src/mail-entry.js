@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createAgentAuth, makeSignedFetch } from '../../synoptic/src/agent-auth.js';
 import {
+  createBudget,
   fromRow,
   mailExcerpt,
   sanitizeText,
@@ -28,7 +29,7 @@ export function renderMailNotice(message) {
     `#${message.shortId} from ${origin}${relay} — ${JSON.stringify(mailExcerpt(message.subject, 160))}`,
     `Message${boundary}: ${JSON.stringify(mailExcerpt(message.body, 600))}`,
     '',
-    'Read the original mail by its Cortext number. Give the user the substance and any unresolved questions. This notification does not ask you to take unrelated action.'
+    'Read the original mail by its Cortext number. Give the user the substance and any unresolved questions. Summarize only for this notice. Leave actions and acknowledgements to the session handling the work.'
   ].join('\n');
 }
 
@@ -69,7 +70,19 @@ async function main() {
     )
     .digest('hex');
   const db = new DatabaseSync(join(dir, `${key}.sqlite`));
-  db.exec('CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY)');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS delivered (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS wakes (at INTEGER NOT NULL, thread TEXT NOT NULL)
+  `);
+  const pruneWakes = db.prepare('DELETE FROM wakes WHERE at <= ?');
+  const recordWake = db.prepare('INSERT INTO wakes VALUES (?, ?)');
+  const hourMs = 60 * 60 * 1000;
+  pruneWakes.run(Date.now() - hourMs);
+  const budget = createBudget({
+    perHour: 6,
+    perThread: 2,
+    history: db.prepare('SELECT at, thread FROM wakes').all()
+  });
   const seen = db.prepare('SELECT 1 FROM delivered WHERE id = ?');
   const record = db.prepare('INSERT OR IGNORE INTO delivered VALUES (?)');
   const pending = new Map();
@@ -84,8 +97,20 @@ async function main() {
   let delivery;
   async function drain() {
     let wait = 5000;
+    let reportedBudget = false;
     while (pending.size && !signal.aborted) {
-      const batch = [...pending.entries()].slice(0, 4);
+      const candidates = [...pending.entries()];
+      const now = Date.now();
+      const trigger = candidates.find(([, message]) => budget.available(message, now));
+      if (!trigger) {
+        if (!reportedBudget) console.error('Cortext mail wake limit reached. Mail remains unread.');
+        reportedBudget = true;
+        await sleep(60000, undefined, { signal });
+        continue;
+      }
+      reportedBudget = false;
+      const [triggerId, message] = trigger;
+      const batch = [trigger, ...candidates.filter(([id]) => id !== triggerId).slice(0, 3)];
       try {
         const started = await startMailTurn({
           socketPath,
@@ -100,6 +125,10 @@ async function main() {
           await sleep(15000, undefined, { signal });
           continue;
         }
+        const startedAt = Date.now();
+        budget.take(message, startedAt);
+        recordWake.run(startedAt, message.inReplyTo ?? message.id);
+        pruneWakes.run(startedAt - hourMs);
         for (const [id] of batch) {
           record.run(id);
           pending.delete(id);
@@ -127,7 +156,7 @@ async function main() {
       emit(event) {
         if (event.type === 'handled') pending.delete(event.id);
         if (event.type === 'status') console.error(`Cortext mail watcher: ${event.state}`);
-        if (event.type !== 'message' || event.held || seen.get(event.id)) return;
+        if (event.type !== 'message' || event.held || event.fromSelf || seen.get(event.id)) return;
         pending.set(event.id, event);
         delivery ??= drain()
           .catch(() => {})

@@ -229,17 +229,22 @@ export function lineSplitter() {
  * Rolling-hour budget, optionally capped per thread (`inReplyTo ?? id`). A refused take spends nothing.
  * @param {{ perHour: number, perThread?: number }} limits
  */
-export function createBudget({ perHour, perThread }) {
+export function createBudget({ perHour, perThread, history = [] }) {
   /** @type {{ at: number, thread: string }[]} */
-  let spent = [];
+  let spent = [...history];
+  function available(m, nowMs) {
+    spent = spent.filter((s) => nowMs - s.at < HOUR_MS);
+    const thread = m.inReplyTo ?? m.id;
+    return (
+      spent.length < perHour &&
+      (perThread === undefined || spent.filter((s) => s.thread === thread).length < perThread)
+    );
+  }
   return {
+    available,
     take(m, nowMs) {
-      spent = spent.filter((s) => nowMs - s.at < HOUR_MS);
-      const thread = m.inReplyTo ?? m.id;
-      if (spent.length >= perHour) return false;
-      if (perThread !== undefined && spent.filter((s) => s.thread === thread).length >= perThread)
-        return false;
-      spent.push({ at: nowMs, thread });
+      if (!available(m, nowMs)) return false;
+      spent.push({ at: nowMs, thread: m.inReplyTo ?? m.id });
       return true;
     }
   };

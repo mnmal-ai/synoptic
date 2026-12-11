@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
+import { createBudget, sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
 import { handleHook } from '../src/hook.js';
 import { fromRow, renderMailNotice } from '../src/mail-entry.js';
 import { deliverMailTurn } from '../src/mail-turn.js';
@@ -97,4 +97,23 @@ test('an idle chat receives the notice through a normal turn without a queue ite
     ['thread/read', 'thread/resume', 'turn/start']
   );
   assert.equal(calls[2][1].input[0].text, 'Actual mail text');
+});
+
+test('wake limits survive a restart and an idle check does not spend them', () => {
+  const now = 3600000;
+  const budget = createBudget({
+    perHour: 6,
+    perThread: 2,
+    history: [
+      { at: now - 10, thread: 'root' },
+      { at: now - 20, thread: 'root' }
+    ]
+  });
+  assert.equal(budget.available({ id: 'reply', inReplyTo: 'root' }, now), false);
+  const next = { id: 'new' };
+  for (let i = 0; i < 4; i++) assert.equal(budget.available(next, now), true);
+  assert.equal(budget.take(next, now), true);
+  assert.equal(budget.take(next, now), true);
+  assert.equal(budget.available(next, now), false);
+  assert.equal(budget.available(next, now * 2), true);
 });
