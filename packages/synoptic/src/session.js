@@ -53,6 +53,12 @@ export function shortSessionId(sessionId) {
   return head.length === 0 ? null : head;
 }
 
+/** The stamp a session sends and claims with, or null without a session id. */
+export function sessionInstance(sessionId) {
+  const short = shortSessionId(sessionId);
+  return short === null ? null : `session:${short}`;
+}
+
 /**
  * The cold-start block telling this session who it is and what to stamp.
  *

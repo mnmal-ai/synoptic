@@ -17,7 +17,8 @@
 
 import { substrateFetch } from '@mnmal-ai/substrate/client';
 import { loadInbox, unreadCount } from './inbox.js';
-import { fromRow, isHeld, readInboxKnobs, sanitizeText } from './inbox-push.js';
+import { claimHow, fromRow, isHeld, readInboxKnobs, sanitizeText, takenBy } from './inbox-push.js';
+import { sessionInstance } from './session.js';
 
 const LIST_CAP = 5;
 const SUBJECT_CAP = 120;
@@ -65,7 +66,21 @@ function summarize(messages) {
   return lines.join('; ');
 }
 
-async function unreadOrNull({ env, fetchImpl }) {
+/** " N more are taken…" for mail another session of this identity has claimed; '' for none. */
+function takenNote(taken) {
+  if (taken.length === 0) return '';
+  const ids = taken
+    .slice(0, LIST_CAP)
+    .map((m) => `#${m.shortId}`)
+    .join(', ');
+  return ` ${taken.length} more unread (${ids}${taken.length > LIST_CAP ? ', …' : ''}) taken by another session of this identity: leave ${taken.length === 1 ? 'it' : 'them'}.`;
+}
+
+/**
+ * Unread mail split into what this session may act on and what another session of the identity has
+ * claimed. Null when unconfigured, empty or unreachable.
+ */
+async function unreadOrNull({ env, fetchImpl, sessionId = /** @type {string | null} */ (null) }) {
   const substrateUrl = env.SUBSTRATE_URL;
   const agentKid = env.SUBSTRATE_AGENT_KEY_ID;
   if (!substrateUrl || !agentKid) return null;
@@ -76,7 +91,16 @@ async function unreadOrNull({ env, fetchImpl }) {
       agentKid,
       fetchImpl
     });
-    return messages !== null && messages.length > 0 ? { messages, kid: agentKid } : null;
+    if (messages === null || messages.length === 0) return null;
+    const instance = sessionInstance(sessionId);
+    const now = Date.now();
+    const taken = messages.filter((m) => takenBy(m, instance, now) !== null);
+    return {
+      messages: messages.filter((m) => !taken.includes(m)),
+      taken,
+      instance,
+      kid: agentKid
+    };
   } catch {
     return null;
   }
@@ -85,20 +109,25 @@ async function unreadOrNull({ env, fetchImpl }) {
 /**
  * The end-of-turn nudge for unread mail: the reason text every skin shows, and
  * the ids it covers so a skin without `stop_hook_active` (OpenCode) can
- * nudge once per message. Null when off, unconfigured, empty or unreachable.
- * Never throws.
+ * nudge once per message. Mail another session of this identity has claimed does
+ * not hold the turn open. Null when off, unconfigured, unreachable, or with
+ * nothing left for this session. Never throws.
  */
-export async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
+export async function inboxStopNudge({
+  env,
+  fetchImpl = substrateFetch,
+  sessionId = /** @type {string | null} */ (null)
+}) {
   if (env.SYNOPTIC_INBOX_STOP_CHECK === 'off') return null;
-  const found = await unreadOrNull({ env, fetchImpl });
-  if (found === null) return null;
-  const { messages, kid } = found;
+  const found = await unreadOrNull({ env, fetchImpl, sessionId });
+  if (found === null || found.messages.length === 0) return null;
+  const { messages, taken, instance, kid } = found;
   const ns = env.SUBSTRATE_NAMESPACE ?? 'cortext';
   const reason =
     `📬 ${unreadCount(messages.length)} unread agent message(s) for ${kid}: ${summarize(messages)}. ` +
     `${PEER_FRAME} Before finishing: read the full message(s) with the query MCP tool ` +
     `(${ns}/AgentMessage by id, project body, remoteFrom, viaDomain + _metadata; remoteFrom, when set, is the sender), ` +
-    `action or reply, then close them. ${closeHow(ns)}`;
+    `action or reply, then close them. ${claimHow(ns, '<id>', instance)} ${closeHow(ns)}${takenNote(taken)}`;
   return { reason, ids: messages.map((m) => m.id) };
 }
 
@@ -108,7 +137,7 @@ export async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
  */
 export async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
   if (input?.stop_hook_active === true) return null;
-  const nudge = await inboxStopNudge({ env, fetchImpl });
+  const nudge = await inboxStopNudge({ env, fetchImpl, sessionId: input?.session_id ?? null });
   return nudge === null ? null : JSON.stringify({ decision: 'block', reason: nudge.reason });
 }
 
@@ -116,11 +145,15 @@ export async function stopHookDecision({ input, env, fetchImpl = substrateFetch 
  * UserPromptSubmit context. Returns the context string to print (empty for
  * nothing). Never throws, never blocks.
  */
-export async function promptHookContext({ env, fetchImpl = substrateFetch }) {
+export async function promptHookContext({
+  env,
+  fetchImpl = substrateFetch,
+  sessionId = /** @type {string | null} */ (null)
+}) {
   if (env.SYNOPTIC_INBOX_PROMPT_CHECK === 'off') return '';
-  const found = await unreadOrNull({ env, fetchImpl });
+  const found = await unreadOrNull({ env, fetchImpl, sessionId });
   if (found === null) return '';
-  const { kid } = found;
+  const { kid, taken, instance } = found;
   // 'held': a watcher is pushing mail, so only what it holds back (external, not allowlisted) is new here.
   const { externalPushFrom } = readInboxKnobs(env);
   const messages =
@@ -131,6 +164,6 @@ export async function promptHookContext({ env, fetchImpl = substrateFetch }) {
   const ns = env.SUBSTRATE_NAMESPACE ?? 'cortext';
   return (
     `📬 Inbox (${kid}): ${unreadCount(messages.length)} unread — ${summarize(messages)}. ` +
-    `${PEER_FRAME} Surface or action at a natural break. ${closeHow(ns)}\n`
+    `${PEER_FRAME} Surface or action at a natural break. ${claimHow(ns, '<id>', instance)} ${closeHow(ns)}${takenNote(taken)}\n`
   );
 }

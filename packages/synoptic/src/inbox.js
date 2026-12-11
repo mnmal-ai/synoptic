@@ -7,7 +7,7 @@
 // scoped by addressee, orthogonal to which repo the session is in.
 
 import { substrateFetch } from '@mnmal-ai/substrate/client';
-import { MAIL_FIELDS_RELAY } from './inbox-push.js';
+import { MAIL_FIELDS_CLAIM, MAIL_FIELDS_RELAY, takenBy } from './inbox-push.js';
 import { substrateQuery } from './substrate-http.js';
 
 /** One page of unread mail. A full page renders as "50+": the read does not
@@ -74,7 +74,7 @@ export async function loadInbox({
           inReplyTo: true,
           instance: true,
           tags: true,
-          ...Object.fromEntries(MAIL_FIELDS_RELAY.map((f) => [f, true])),
+          ...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
           _metadata: true
         }
       }
@@ -86,12 +86,20 @@ export async function loadInbox({
 
 /**
  * The inbox as one count line. Bodies are not rendered: mid-turn push and the
- * Stop check deliver them. Empty → ''.
+ * Stop check deliver them. Mail another session of this identity has claimed is
+ * counted apart, as not this session's to act on. Empty → ''.
  */
-export function renderInbox(messages, { ns = 'cortext' } = {}) {
-  if (!Array.isArray(messages) || messages.length === 0) return '';
+export function renderInbox(
+  all,
+  { ns = 'cortext', instance = /** @type {string | null} */ (null), nowMs = Date.now() } = {}
+) {
+  if (!Array.isArray(all) || all.length === 0) return '';
+  const messages = all.filter((m) => takenBy(m, instance, nowMs) === null);
+  const held = all.length - messages.length;
+  const heldNote = `${held} unread taken by another session of this identity; leave ${held === 1 ? 'it' : 'them'}.`;
+  if (messages.length === 0) return `Inbox: ${heldNote}`;
   // Bounded so a full inbox cannot push the cold-start past its budget.
   const shown = messages.slice(0, 5).map((m) => `#${m.shortId}`);
   const ids = messages.length > 5 ? `${shown.join(', ')}, …` : shown.join(', ');
-  return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).`;
+  return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).${held > 0 ? ` ${heldNote}` : ''}`;
 }

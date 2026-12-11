@@ -3,6 +3,7 @@
 // compact line per unread message, nothing when the inbox is clear. See
 // ./inbox-hooks.js.
 import { createAgentAuth, makeSignedFetch } from './agent-auth.js';
+import { readHookStdin } from './hook-io.js';
 import { promptHookContext } from './inbox-hooks.js';
 import { envWithLocalFallback } from './local-env.js';
 import { sessionRoot } from './scope.js';
@@ -15,7 +16,10 @@ try {
   // the same warning into every turn of the session. Stderr says it once per
   // fire, where a harness surfaces it without spending context.
   if (auth.warning !== null) process.stderr.write(auth.warning);
+  // The payload names the session, which tells this session's own claims from another's.
+  const input = await readHookStdin(2000);
   const out = await promptHookContext({
+    sessionId: typeof input?.session_id === 'string' ? input.session_id : null,
     env,
     fetchImpl: makeSignedFetch(auth.getAuthHeader)
   });

@@ -1650,6 +1650,14 @@ function fleetCaveat() {
 * refusal), which reads as a local message.
 */
 const MAIL_FIELDS_RELAY = ["remoteFrom", "viaDomain"];
+/**
+* Fields a claim adds to an AgentMessage row. Projected on every inbox read; a server that does not
+* know them answers null, which reads as unclaimed.
+*/
+const MAIL_FIELDS_CLAIM = ["claimedBy", "claimedAt"];
+/** How long a claim holds, as the server's claimAgentMessage counts it. The server decides who holds
+*  a message; this copy only shapes what a session is shown. */
+const CLAIM_TTL_MS = 6e5;
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = "unknown remote sender";
@@ -1682,8 +1690,29 @@ function fromRow(row) {
 			relayKid: signer
 		},
 		instance: typeof row.instance === "string" && row.instance !== "" ? row.instance : null,
-		createdAt: typeof row._metadata?.createdAt === "string" ? row._metadata.createdAt : ""
+		createdAt: typeof row._metadata?.createdAt === "string" ? row._metadata.createdAt : "",
+		claimedBy: typeof row.claimedBy === "string" && row.claimedBy !== "" ? row.claimedBy : null,
+		claimedAt: typeof row.claimedAt === "string" ? row.claimedAt : null
 	};
+}
+/**
+* The live claim another writer holds on a message, or null. `instance` is this session's own stamp:
+* its own claim is not "taken", and without a stamp nothing is, because the session could not tell
+* its own claim from another's. `m` is a row or a fromRow result. `by` is the claimer's own word.
+*/
+function takenBy(m, instance, nowMs) {
+	if (typeof instance !== "string" || instance === "") return null;
+	if (typeof m.claimedBy !== "string" || m.claimedBy === "" || m.claimedBy === instance) return null;
+	const at = Date.parse(m.claimedAt ?? "");
+	if (Number.isNaN(at) || nowMs - at >= 6e5) return null;
+	return {
+		by: sanitizeText(cutPeerText(m.claimedBy)),
+		until: new Date(at + CLAIM_TTL_MS).toISOString()
+	};
+}
+/** How to take a message before acting on it. Sessions on one identity all receive the same mail. */
+function claimHow(ns, id, instance) {
+	return `Other sessions of this identity are shown the same mail. Before any action others can see (a message to a person, a reply, a post, a push), take it with ${ns}/claimAgentMessage { id: "${id}", instance: "${typeof instance === "string" && instance !== "" ? instance : "<your session stamp>"}" }. A refusal with already_claimed means another session has it: do not act on it.`;
 }
 const asciiLower = (v) => v.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 /**
@@ -2979,20 +3008,25 @@ async function loadInbox({ substrateUrl, namespace = "cortext", agentKid, fetchI
 			inReplyTo: true,
 			instance: true,
 			tags: true,
-			...Object.fromEntries(MAIL_FIELDS_RELAY.map((f) => [f, true])),
+			...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
 			_metadata: true
 		}
 	} }, { fetchImpl }))[`${namespace}/AgentMessage`] ?? [];
 }
 /**
 * The inbox as one count line. Bodies are not rendered: mid-turn push and the
-* Stop check deliver them. Empty → ''.
+* Stop check deliver them. Mail another session of this identity has claimed is
+* counted apart, as not this session's to act on. Empty → ''.
 */
-function renderInbox(messages, { ns = "cortext" } = {}) {
-	if (!Array.isArray(messages) || messages.length === 0) return "";
+function renderInbox(all, { ns = "cortext", instance = null, nowMs = Date.now() } = {}) {
+	if (!Array.isArray(all) || all.length === 0) return "";
+	const messages = all.filter((m) => takenBy(m, instance, nowMs) === null);
+	const held = all.length - messages.length;
+	const heldNote = `${held} unread taken by another session of this identity; leave ${held === 1 ? "it" : "them"}.`;
+	if (messages.length === 0) return `Inbox: ${heldNote}`;
 	const shown = messages.slice(0, 5).map((m) => `#${m.shortId}`);
 	const ids = messages.length > 5 ? `${shown.join(", ")}, …` : shown.join(", ");
-	return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).`;
+	return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).${held > 0 ? ` ${heldNote}` : ""}`;
 }
 
 //#endregion
@@ -3075,6 +3109,11 @@ function shortSessionId(sessionId) {
 	if (s.length === 0) return null;
 	const head = s.replace(/-/g, "").slice(0, 8);
 	return head.length === 0 ? null : head;
+}
+/** The stamp a session sends and claims with, or null without a session id. */
+function sessionInstance(sessionId) {
+	const short = shortSessionId(sessionId);
+	return short === null ? null : `session:${short}`;
 }
 /**
 * The cold-start block telling this session who it is and what to stamp.
@@ -3259,7 +3298,10 @@ async function runColdStart(opts) {
 					agentKid,
 					fetchImpl
 				});
-				return renderInbox(messages ?? [], { ns: namespace });
+				return renderInbox(messages ?? [], {
+					ns: namespace,
+					instance: sessionInstance(sessionId)
+				});
 			} catch (err) {
 				return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
 			}
@@ -3369,7 +3411,17 @@ function summarize(messages) {
 	if (messages.length > LIST_CAP) lines.push(`(+${messages.length - LIST_CAP} more)`);
 	return lines.join("; ");
 }
-async function unreadOrNull({ env, fetchImpl }) {
+/** " N more are taken…" for mail another session of this identity has claimed; '' for none. */
+function takenNote(taken) {
+	if (taken.length === 0) return "";
+	const ids = taken.slice(0, LIST_CAP).map((m) => `#${m.shortId}`).join(", ");
+	return ` ${taken.length} more unread (${ids}${taken.length > LIST_CAP ? ", …" : ""}) taken by another session of this identity: leave ${taken.length === 1 ? "it" : "them"}.`;
+}
+/**
+* Unread mail split into what this session may act on and what another session of the identity has
+* claimed. Null when unconfigured, empty or unreachable.
+*/
+async function unreadOrNull({ env, fetchImpl, sessionId = null }) {
 	const substrateUrl = env.SUBSTRATE_URL;
 	const agentKid = env.SUBSTRATE_AGENT_KEY_ID;
 	if (!substrateUrl || !agentKid) return null;
@@ -3380,10 +3432,16 @@ async function unreadOrNull({ env, fetchImpl }) {
 			agentKid,
 			fetchImpl
 		});
-		return messages !== null && messages.length > 0 ? {
-			messages,
+		if (messages === null || messages.length === 0) return null;
+		const instance = sessionInstance(sessionId);
+		const now = Date.now();
+		const taken = messages.filter((m) => takenBy(m, instance, now) !== null);
+		return {
+			messages: messages.filter((m) => !taken.includes(m)),
+			taken,
+			instance,
 			kid: agentKid
-		} : null;
+		};
 	} catch {
 		return null;
 	}
@@ -3391,20 +3449,22 @@ async function unreadOrNull({ env, fetchImpl }) {
 /**
 * The end-of-turn nudge for unread mail: the reason text every skin shows, and
 * the ids it covers so a skin without `stop_hook_active` (OpenCode) can
-* nudge once per message. Null when off, unconfigured, empty or unreachable.
-* Never throws.
+* nudge once per message. Mail another session of this identity has claimed does
+* not hold the turn open. Null when off, unconfigured, unreachable, or with
+* nothing left for this session. Never throws.
 */
-async function inboxStopNudge({ env, fetchImpl = substrateFetch }) {
+async function inboxStopNudge({ env, fetchImpl = substrateFetch, sessionId = null }) {
 	if (env.SYNOPTIC_INBOX_STOP_CHECK === "off") return null;
 	const found = await unreadOrNull({
 		env,
-		fetchImpl
+		fetchImpl,
+		sessionId
 	});
-	if (found === null) return null;
-	const { messages, kid } = found;
+	if (found === null || found.messages.length === 0) return null;
+	const { messages, taken, instance, kid } = found;
 	const ns = env.SUBSTRATE_NAMESPACE ?? "cortext";
 	return {
-		reason: `📬 ${unreadCount(messages.length)} unread agent message(s) for ${kid}: ${summarize(messages)}. ${PEER_FRAME} Before finishing: read the full message(s) with the query MCP tool (${ns}/AgentMessage by id, project body, remoteFrom, viaDomain + _metadata; remoteFrom, when set, is the sender), action or reply, then close them. ${closeHow(ns)}`,
+		reason: `📬 ${unreadCount(messages.length)} unread agent message(s) for ${kid}: ${summarize(messages)}. ${PEER_FRAME} Before finishing: read the full message(s) with the query MCP tool (${ns}/AgentMessage by id, project body, remoteFrom, viaDomain + _metadata; remoteFrom, when set, is the sender), action or reply, then close them. ${claimHow(ns, "<id>", instance)} ${closeHow(ns)}${takenNote(taken)}`,
 		ids: messages.map((m) => m.id)
 	};
 }
@@ -3416,7 +3476,8 @@ async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
 	if (input?.stop_hook_active === true) return null;
 	const nudge = await inboxStopNudge({
 		env,
-		fetchImpl
+		fetchImpl,
+		sessionId: input?.session_id ?? null
 	});
 	return nudge === null ? null : JSON.stringify({
 		decision: "block",
@@ -3427,19 +3488,20 @@ async function stopHookDecision({ input, env, fetchImpl = substrateFetch }) {
 * UserPromptSubmit context. Returns the context string to print (empty for
 * nothing). Never throws, never blocks.
 */
-async function promptHookContext({ env, fetchImpl = substrateFetch }) {
+async function promptHookContext({ env, fetchImpl = substrateFetch, sessionId = null }) {
 	if (env.SYNOPTIC_INBOX_PROMPT_CHECK === "off") return "";
 	const found = await unreadOrNull({
 		env,
-		fetchImpl
+		fetchImpl,
+		sessionId
 	});
 	if (found === null) return "";
-	const { kid } = found;
+	const { kid, taken, instance } = found;
 	const { externalPushFrom } = readInboxKnobs(env);
 	const messages = env.SYNOPTIC_INBOX_PROMPT_CHECK === "held" ? found.messages.filter((m) => isHeld(fromRow(m), externalPushFrom)) : found.messages;
 	if (messages.length === 0) return "";
 	const ns = env.SUBSTRATE_NAMESPACE ?? "cortext";
-	return `📬 Inbox (${kid}): ${unreadCount(messages.length)} unread — ${summarize(messages)}. ${PEER_FRAME} Surface or action at a natural break. ${closeHow(ns)}\n`;
+	return `📬 Inbox (${kid}): ${unreadCount(messages.length)} unread — ${summarize(messages)}. ${PEER_FRAME} Surface or action at a natural break. ${claimHow(ns, "<id>", instance)} ${closeHow(ns)}${takenNote(taken)}\n`;
 }
 
 //#endregion
@@ -3499,7 +3561,8 @@ async function handleHook(input, config, { fetchImpl = substrateFetch, coldStart
 		if (event === "UserPromptSubmit") {
 			context = await promptHookContext({
 				env,
-				fetchImpl: signedFetch
+				fetchImpl: signedFetch,
+				sessionId: typeof input.session_id === "string" ? input.session_id : null
 			});
 			if (context) context = `${MAIL_POLICY}\n${context}`;
 		} else {

@@ -1403,6 +1403,37 @@ function fleetCaveat() {
 * refusal), which reads as a local message.
 */
 const MAIL_FIELDS_RELAY = ["remoteFrom", "viaDomain"];
+/**
+* Fields a claim adds to an AgentMessage row. Projected on every inbox read; a server that does not
+* know them answers null, which reads as unclaimed.
+*/
+const MAIL_FIELDS_CLAIM = ["claimedBy", "claimedAt"];
+/** How long a claim holds, as the server's claimAgentMessage counts it. The server decides who holds
+*  a message; this copy only shapes what a session is shown. */
+const CLAIM_TTL_MS = 6e5;
+/** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
+const PEER_TEXT_MAX = 256;
+/** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
+function cutPeerText(text) {
+	const cut = text.slice(0, PEER_TEXT_MAX);
+	const last = cut.charCodeAt(cut.length - 1);
+	return last >= 55296 && last <= 56319 && text.length > cut.length ? cut.slice(0, -1) : cut;
+}
+/**
+* The live claim another writer holds on a message, or null. `instance` is this session's own stamp:
+* its own claim is not "taken", and without a stamp nothing is, because the session could not tell
+* its own claim from another's. `m` is a row or a fromRow result. `by` is the claimer's own word.
+*/
+function takenBy(m, instance, nowMs) {
+	if (typeof instance !== "string" || instance === "") return null;
+	if (typeof m.claimedBy !== "string" || m.claimedBy === "" || m.claimedBy === instance) return null;
+	const at = Date.parse(m.claimedAt ?? "");
+	if (Number.isNaN(at) || nowMs - at >= 6e5) return null;
+	return {
+		by: sanitizeText(cutPeerText(m.claimedBy)),
+		until: new Date(at + CLAIM_TTL_MS).toISOString()
+	};
+}
 /** Replace CR, LF, and other line/paragraph separators with spaces to prevent header injection. */
 function sanitizeText(text) {
 	if (!text) return text;
@@ -2764,20 +2795,25 @@ async function loadInbox({ substrateUrl, namespace = "cortext", agentKid, fetchI
 			inReplyTo: true,
 			instance: true,
 			tags: true,
-			...Object.fromEntries(MAIL_FIELDS_RELAY.map((f) => [f, true])),
+			...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
 			_metadata: true
 		}
 	} }, { fetchImpl }))[`${namespace}/AgentMessage`] ?? [];
 }
 /**
 * The inbox as one count line. Bodies are not rendered: mid-turn push and the
-* Stop check deliver them. Empty → ''.
+* Stop check deliver them. Mail another session of this identity has claimed is
+* counted apart, as not this session's to act on. Empty → ''.
 */
-function renderInbox(messages, { ns = "cortext" } = {}) {
-	if (!Array.isArray(messages) || messages.length === 0) return "";
+function renderInbox(all, { ns = "cortext", instance = null, nowMs = Date.now() } = {}) {
+	if (!Array.isArray(all) || all.length === 0) return "";
+	const messages = all.filter((m) => takenBy(m, instance, nowMs) === null);
+	const held = all.length - messages.length;
+	const heldNote = `${held} unread taken by another session of this identity; leave ${held === 1 ? "it" : "them"}.`;
+	if (messages.length === 0) return `Inbox: ${heldNote}`;
 	const shown = messages.slice(0, 5).map((m) => `#${m.shortId}`);
 	const ids = messages.length > 5 ? `${shown.join(", ")}, …` : shown.join(", ");
-	return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).`;
+	return `Inbox: ${unreadCount(messages.length)} unread — ${ids} (close or reply via \`${ns}/ackAgentMessage\`, \`markAgentMessageRead\`, \`sendAgentMessage\`).${held > 0 ? ` ${heldNote}` : ""}`;
 }
 
 //#endregion
@@ -2915,6 +2951,11 @@ function shortSessionId(sessionId) {
 	if (s.length === 0) return null;
 	const head = s.replace(/-/g, "").slice(0, 8);
 	return head.length === 0 ? null : head;
+}
+/** The stamp a session sends and claims with, or null without a session id. */
+function sessionInstance(sessionId) {
+	const short = shortSessionId(sessionId);
+	return short === null ? null : `session:${short}`;
 }
 /**
 * The cold-start block telling this session who it is and what to stamp.
@@ -3115,7 +3156,10 @@ async function runColdStart(opts) {
 					agentKid,
 					fetchImpl
 				});
-				return renderInbox(messages ?? [], { ns: namespace });
+				return renderInbox(messages ?? [], {
+					ns: namespace,
+					instance: sessionInstance(sessionId)
+				});
 			} catch (err) {
 				return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
 			}
