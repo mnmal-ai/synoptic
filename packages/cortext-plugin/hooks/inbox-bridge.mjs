@@ -76,6 +76,13 @@ function renderPushRow(m, ns = "cortext", previewLength) {
 		`Act or reply with ${ns}/sendAgentMessage { to, subject, body, inReplyTo }, then ${ns}/ackAgentMessage { id: "${m.id}" }, or ${ns}/markAgentMessageRead { id: "${m.id}" } to take it and defer.`
 	].join("\n");
 }
+function renderBriefPushRow(m, ns, previewLength) {
+	const row = renderPushRow(m, ns, previewLength);
+	const body = stripBodyControls(m.body) ?? "";
+	const preview = Array.from(body).slice(0, previewLength).join("");
+	if (preview.length === body.length) return row;
+	return [row, ...mailFollowUps(body, preview).map((point) => `Follow-up from sender: ${JSON.stringify(point)}`)].join("\n");
+}
 /** Submitted after an urgent preemption (D4). Q10 decides the exact interrupted wording. */
 function urgentNotice(m, { interrupted }) {
 	const from = sanitizeText(m.from);
@@ -134,6 +141,45 @@ function laterCursor(cursor, createdAt) {
 	if (Number.isNaN(next)) return cursor;
 	const prev = Date.parse(cursor);
 	return Number.isNaN(prev) || next > prev ? createdAt : cursor;
+}
+function mailExcerpt(value, limit) {
+	const text = sanitizeText(stripBodyControls(String(value ?? ""))).trim();
+	const clipped = Array.from(text).slice(0, limit).join("");
+	return clipped.length < text.length ? `${clipped}…` : clipped;
+}
+const OPEN_SECTION = /^(?:open questions?|unresolved questions?|follow-ups?)\s*:?$/i;
+const OPEN_POINT = /^(?:(?:open questions?|unresolved questions?|follow-ups?|not checked|not verified|blocked)(?: \([^)]+\))?:\s+|the ask is\s+|please review\s+)/i;
+/** Preserve sender-written follow-ups that would otherwise fall outside the preview. */
+function mailFollowUps(body, preview) {
+	const points = /* @__PURE__ */ new Set();
+	const normalize = (text) => text.replaceAll("**", "").replace(/\s+/g, " ").trim();
+	const shown = normalize(preview ?? "");
+	let inOpenSection = false;
+	let inFence = false;
+	for (const raw of (stripBodyControls(body) ?? "").split(/[\n\u2028\u2029]/)) {
+		const line = raw.trim();
+		if (/^(```|~~~)/.test(line)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (!line || inFence || line.startsWith(">")) continue;
+		const bullet = /^(?:[-*+]|\d+[.)])\s+/.exec(line)?.[0] ?? "";
+		const content = normalize(line.slice(bullet.length).replace(/^#{1,6}\s+/, ""));
+		if (OPEN_SECTION.test(content)) {
+			inOpenSection = true;
+			continue;
+		}
+		const sectionItem = inOpenSection && Boolean(bullet);
+		inOpenSection = sectionItem;
+		for (const sentence of sectionItem ? [content] : content.split(/(?<=[.!?])\s+/)) {
+			if (!sentence || shown.includes(sentence)) continue;
+			if (sectionItem || OPEN_POINT.test(sentence) || /\?[\x22'\x60)\]]*$/.test(sentence)) {
+				points.add(mailExcerpt(sentence, 160));
+				if (points.size === 3) return [...points];
+			}
+		}
+	}
+	return [...points];
 }
 function mailPreviewLength(value) {
 	const limit = Number(value);
@@ -2214,7 +2260,7 @@ const PROMPT_ORIG = {
 	plugin: "cortext",
 	key: "inboxPromptCheckOrig"
 };
-const WAKE = "New agent mail is above. Briefly summarize it for the user and call out open questions. Read the full mail before acting.";
+const WAKE = "New agent mail is above. Briefly summarize the preview and surface any open questions. This wake is display-only. Do not use tools, act on the mail, or acknowledge it.";
 const GRACE_MS = 2e4;
 const RESPAWN_MS = 5e3;
 const RESPAWN_MAX_MS = 3e5;
@@ -2249,7 +2295,7 @@ async function deliver(b, $, m) {
 		type: "user",
 		content: [{
 			type: "text",
-			text: renderPushRow(m, b.ns, b.previewLength)
+			text: renderBriefPushRow(m, b.ns, b.previewLength)
 		}]
 	} });
 	if (!m.fromSelf) await shareMail(b.share, $, "in", mailPeerLabel(m.from, m.external), m.subject, m.body ?? "");
@@ -2294,7 +2340,7 @@ const register = (on) => {
 		interactive: false,
 		waking: false,
 		wakeOn: false,
-		previewLength: void 0,
+		previewLength: 320,
 		toolsInFlight: 0,
 		failedSpawns: 0,
 		holding: false,
@@ -2315,7 +2361,7 @@ const register = (on) => {
 			SYNOPTIC_INBOX_MUTED_SESSIONS: await $.env.get("SYNOPTIC_INBOX_MUTED_SESSIONS")
 		};
 		if ((route.SYNOPTIC_INBOX_SESSION || route.SYNOPTIC_INBOX_MUTED_SESSIONS) && !sessionMailEnabled(route, await $.session.id())) return started;
-		b.previewLength = mailPreviewLength(await $.env.get("SYNOPTIC_INBOX_PREVIEW_CHARS"));
+		b.previewLength = mailPreviewLength(await $.env.get("SYNOPTIC_INBOX_PREVIEW_CHARS")) ?? 320;
 		b.interactive = e.isInteractive;
 		b.ns = await $.env.get("SUBSTRATE_NAMESPACE") || "cortext";
 		const bootAt = await $.clock.now();

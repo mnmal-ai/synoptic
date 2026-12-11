@@ -15,6 +15,7 @@ export const MAIL_FIELDS_RELAY = ['remoteFrom', 'viaDomain'];
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = 'unknown remote sender';
+export const MAIL_BRIEF_CHARS = 320;
 
 /** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
 function cutPeerText(text) {
@@ -188,6 +189,19 @@ export function renderPushRow(m, ns = 'cortext', previewLength) {
   ].join('\n');
 }
 
+export function renderBriefPushRow(m, ns, previewLength) {
+  const row = renderPushRow(m, ns, previewLength);
+  const body = stripBodyControls(m.body) ?? '';
+  const preview = Array.from(body).slice(0, previewLength).join('');
+  if (preview.length === body.length) return row;
+  return [
+    row,
+    ...mailFollowUps(body, preview).map(
+      (point) => `Follow-up from sender: ${JSON.stringify(point)}`
+    )
+  ].join('\n');
+}
+
 /** Submitted after an urgent preemption (D4). Q10 decides the exact interrupted wording. */
 export function urgentNotice(m, { interrupted }) {
   const from = sanitizeText(m.from);
@@ -265,6 +279,43 @@ export function mailExcerpt(value, limit) {
   const text = sanitizeText(stripBodyControls(String(value ?? ''))).trim();
   const clipped = Array.from(text).slice(0, limit).join('');
   return clipped.length < text.length ? `${clipped}…` : clipped;
+}
+
+const OPEN_SECTION = /^(?:open questions?|unresolved questions?|follow-ups?)\s*:?$/i;
+const OPEN_POINT =
+  /^(?:(?:open questions?|unresolved questions?|follow-ups?|not checked|not verified|blocked)(?: \([^)]+\))?:\s+|the ask is\s+|please review\s+)/i;
+
+/** Preserve sender-written follow-ups that would otherwise fall outside the preview. */
+export function mailFollowUps(body, preview) {
+  const points = new Set();
+  const normalize = (text) => text.replaceAll('**', '').replace(/\s+/g, ' ').trim();
+  const shown = normalize(preview ?? '');
+  let inOpenSection = false;
+  let inFence = false;
+  for (const raw of (stripBodyControls(body) ?? '').split(/[\n\u2028\u2029]/)) {
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!line || inFence || line.startsWith('>')) continue;
+    const bullet = /^(?:[-*+]|\d+[.)])\s+/.exec(line)?.[0] ?? '';
+    const content = normalize(line.slice(bullet.length).replace(/^#{1,6}\s+/, ''));
+    if (OPEN_SECTION.test(content)) {
+      inOpenSection = true;
+      continue;
+    }
+    const sectionItem = inOpenSection && Boolean(bullet);
+    inOpenSection = sectionItem;
+    for (const sentence of sectionItem ? [content] : content.split(/(?<=[.!?])\s+/)) {
+      if (!sentence || shown.includes(sentence)) continue;
+      if (sectionItem || OPEN_POINT.test(sentence) || /\?[\x22'\x60)\]]*$/.test(sentence)) {
+        points.add(mailExcerpt(sentence, 160));
+        if (points.size === 3) return [...points];
+      }
+    }
+  }
+  return [...points];
 }
 
 export function mailPreviewLength(value) {

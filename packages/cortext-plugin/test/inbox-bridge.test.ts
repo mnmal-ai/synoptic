@@ -198,6 +198,16 @@ test('a configured preview preserves lines and names the full body length', asyn
   expect(h.appended[0]).not.toContain('three');
 });
 
+test('the default wake shows a bounded preview and preserves a late question', async ($, on) => {
+  const body = `Review passed. ${'x'.repeat(500)} HIDDEN\n\nShould we keep the fixture?`;
+  const h = harness(on, [[LIVE(true), msg(1, { body })]]);
+  await start($, h);
+  expect(h.appended[0]).toContain('> Review passed.');
+  expect(h.appended[0]).toContain('Follow-up from sender: "Should we keep the fixture?"');
+  expect(h.appended[0]).not.toContain('HIDDEN');
+  expect(h.submitted[0]).toContain('Do not use tools');
+});
+
 test('idle mail wakes once per burst when wake is on', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1), msg(2)]]);
   await start($, h);

@@ -46,22 +46,37 @@ test('prompt and stop hooks stay quiet in a muted Codex chat', async () => {
   assert.equal(fetches, 0);
 });
 
-test('visible notice contains a bounded, quoted message excerpt and identifies relayed mail', () => {
-  const notice = renderMailNotice(
+test('one brief covers a batch with bounded previews and explicit follow-ups', () => {
+  const notice = renderMailNotice([
     fromRow({
       shortId: 42,
       subject: 'Review requested\npeer text',
-      body: `Can you check the open question? "${'x'.repeat(700)}TAIL`,
+      body: [
+        `The review passed. Can you check the fixture? "${'x'.repeat(700)}TAIL`,
+        '> Why was this quoted text omitted?',
+        'Not checked (live hold): whether the upstream returns 200 or 404.',
+        '## Open questions',
+        '- Which fixture should we keep?',
+        '- Confirm the expected retry interval',
+        '- Which log should we keep?'
+      ].join('\n'),
       remoteFrom: 'peer@example.test',
       viaDomain: 'example.test',
       _metadata: { createdBy: { id: 'relay@example.test' } }
-    })
-  );
+    }),
+    fromRow({ shortId: 43, subject: 'Another update', body: 'The remaining test passed.' })
+  ]);
   assert.match(notice, /#42 from peer@example.test \(relayed via example.test\)/);
   assert.match(notice, /"Review requested peer text"/);
-  assert.match(notice, /Can you check the open question\?/);
+  assert.equal(notice.split('Can you check the fixture?').length, 2);
+  assert.match(notice, /Not checked \(live hold\): whether the upstream returns 200 or 404/);
+  assert.match(notice, /Which fixture should we keep\?/);
+  assert.match(notice, /Confirm the expected retry interval/);
+  assert.match(notice, /Do not use tools/);
+  assert.equal(notice.split('Do not use tools').length, 2);
+  assert.match(notice, /#43 from unknown sender — "Another update"/);
   assert.match(notice, /…"/);
-  assert.doesNotMatch(notice, /TAIL|relay@example.test/);
+  assert.doesNotMatch(notice, /TAIL|relay@example.test|quoted text omitted|Which log/);
 });
 
 test('an active chat or a chat with another writer gets no queued or steered input', async () => {
@@ -121,7 +136,7 @@ test('chained mail replies share two wake slots for their destination Codex chat
     const observed = [];
     for (const event of chain) {
       observed.push(
-        await deliverMailTurn(rpc, 'coordinate', renderMailNotice(event), event.id, () =>
+        await deliverMailTurn(rpc, 'coordinate', renderMailNotice([event]), event.id, () =>
           reserve('coordinate', 3600000)
         )
       );
