@@ -880,6 +880,11 @@ export function buildClaudeNamespace(
         // too coarse — any later row edit smudges it.
         ackedBy: field.string({ nullable: true }),
         ackedAt: field.date({ nullable: true, serverSet: 'both' }),
+        // Which writer has taken this message to act on, as that writer
+        // reports it (the `instance` it would send with), and when. Written
+        // only by claimAgentMessage, which lets one concurrent claim win.
+        claimedBy: field.string({ nullable: true }),
+        claimedAt: field.date({ nullable: true, serverSet: 'both' }),
         // Light threading for the relay back-and-forth. spread:true so a
         // recalled message can surface its thread neighbour.
         inReplyTo: field.crossRef(ns, 'AgentMessage', {
@@ -919,13 +924,15 @@ export function buildClaudeNamespace(
         }
       ],
       // `act` sketches: `send AgentMessage to=peer@host subject="…" body="…"`,
-      // `ack AgentMessage #12` and `read AgentMessage #12`. Each calls its
+      // `ack AgentMessage #12`, `read AgentMessage #12` and
+      // `claim AgentMessage #12 instance=session:1a2b3c4d`. Each calls its
       // mailbox mutation, so addressing, fan-out and the recipient-only
       // check are that mutation's, and the sketch's args are its params.
       actions: {
         send: { kind: 'create', mutation: 'sendAgentMessage', past: 'sent' },
         ack: { mutation: 'ackAgentMessage', past: 'acked' },
-        read: { mutation: 'markAgentMessageRead', past: 'read' }
+        read: { mutation: 'markAgentMessageRead', past: 'read' },
+        claim: { mutation: 'claimAgentMessage', past: 'claimed' }
       }
     },
     // A peer server this one exchanges mail with. Operator-only throughout
