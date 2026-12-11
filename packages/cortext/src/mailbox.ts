@@ -12,6 +12,9 @@
  *     transitions. Ack stamps `ackedBy` / `ackedAt` server-side so attribution
  *     survives later row edits (`updatedBy` is too coarse: any field update
  *     smudges it).
+ *   - `claimAgentMessage` — recipient-only. One `instance` takes a message
+ *     before acting on it; a concurrent or later claim by another is refused
+ *     until the claim lapses.
  *
  * Direct `createAgentMessage` is not registered at all — AgentMessage declares
  * `autoCrud: false`, so the published schema cannot advertise a mutation the
@@ -421,67 +424,88 @@ const TRANSITIONS: Record<TransitionTarget, TransitionSpec> = {
   }
 };
 
+const ID_ONLY: ReadonlySet<string> = new Set(['id']);
+
+/**
+ * The message a recipient-only mutation addresses, with the store it lives in
+ * and the caller. Refuses params outside `allowed`, a missing id, and a caller
+ * whose signed principal is not the addressee. Null when no such message exists.
+ */
+async function loadAsRecipient(
+  installCtx: NamespaceInstallContext,
+  ctx: RequestContext,
+  args: ResolverArgs,
+  name: string,
+  allowed: ReadonlySet<string>
+): Promise<{ ds: Dataset; message: Row; actor: ReturnType<typeof resolveIdentity> } | null> {
+  const params = args.params ?? {};
+  for (const key of Object.keys(params)) {
+    if (!allowed.has(key)) {
+      throw new ResolverFrameError(
+        'unknown_param',
+        `${name}: unknown param '${key}'. Allowed: ${[...allowed].sort().join(', ')}.`,
+        { field: key }
+      );
+    }
+  }
+  const ds = args.dataset ?? installCtx.dataset;
+  const raw = params.id;
+  const id = typeof raw === 'string' || typeof raw === 'number' ? raw : undefined;
+  if (id === undefined) {
+    throw new ResolverFrameError('missing_id', `${name}: params.id is required`, {
+      field: 'id'
+    });
+  }
+
+  // Short-form ids resolve like every other autoCRUD mutation; id-miss is a
+  // silent null per the update<T> contract. The row-shaped variant avoids
+  // re-reading the row resolveEntityId had already fetched —
+  // this resolver needs its content (status/recipient) below.
+  const message = await resolveEntityRow(ds, TYPE, id);
+  if (message === null) return null;
+
+  const recipientId = message.recipient;
+  if (typeof recipientId !== 'string' || recipientId.length === 0) {
+    throw new ResolverFrameError(
+      'no_recipient',
+      `${name}: message has no resolvable recipient (broadcast-era or orphaned row) — transitions are recipient-only`,
+      { id: message.id }
+    );
+  }
+  const { rows: identityRows } = await ds.read(DIRECTORY_TYPE, { id: recipientId });
+  const identityRow = identityRows[0];
+  if (identityRow === undefined) {
+    throw new ResolverFrameError(
+      'no_recipient',
+      `${name}: the recipient identity row no longer exists`,
+      { id: message.id }
+    );
+  }
+
+  // Recipient-only enforcement: the caller's signed principal
+  // must BE the addressee. A sender acking its own outbound message is
+  // always a bug.
+  const actor = resolveIdentity(ctx);
+  if (actor.id !== identityRow.kid) {
+    throw new ResolverFrameError(
+      'not_recipient',
+      `${name}: only the recipient ('${String(identityRow.kid)}') may transition this message`,
+      { recipient: identityRow.kid }
+    );
+  }
+
+  return { ds, message, actor };
+}
+
 function transitionResolver(
   installCtx: NamespaceInstallContext,
   target: TransitionTarget
 ): TypedResolver<Row | null> {
   const { mutationName: name, isNoOp, stamp } = TRANSITIONS[target];
   return async (ctx: RequestContext, args: ResolverArgs): Promise<Row | null> => {
-    const params = args.params ?? {};
-    for (const key of Object.keys(params)) {
-      if (key !== 'id') {
-        throw new ResolverFrameError(
-          'unknown_param',
-          `${name}: unknown param '${key}'. Allowed: id.`,
-          { field: key }
-        );
-      }
-    }
-    const ds = args.dataset ?? installCtx.dataset;
-    const raw = params.id;
-    const id = typeof raw === 'string' || typeof raw === 'number' ? raw : undefined;
-    if (id === undefined) {
-      throw new ResolverFrameError('missing_id', `${name}: params.id is required`, {
-        field: 'id'
-      });
-    }
-
-    // Short-form ids resolve like every other autoCRUD mutation; id-miss is a
-    // silent null per the update<T> contract. The row-shaped variant avoids
-    // re-reading the row resolveEntityId had already fetched —
-    // this resolver needs its content (status/recipient) below.
-    const message = await resolveEntityRow(ds, TYPE, id);
-    if (message === null) return null;
-
-    const recipientId = message.recipient;
-    if (typeof recipientId !== 'string' || recipientId.length === 0) {
-      throw new ResolverFrameError(
-        'no_recipient',
-        `${name}: message has no resolvable recipient (broadcast-era or orphaned row) — transitions are recipient-only`,
-        { id: message.id }
-      );
-    }
-    const { rows: identityRows } = await ds.read(DIRECTORY_TYPE, { id: recipientId });
-    const identityRow = identityRows[0];
-    if (identityRow === undefined) {
-      throw new ResolverFrameError(
-        'no_recipient',
-        `${name}: the recipient identity row no longer exists`,
-        { id: message.id }
-      );
-    }
-
-    // Recipient-only enforcement: the caller's signed principal
-    // must BE the addressee. A sender acking its own outbound message is
-    // always a bug.
-    const actor = resolveIdentity(ctx);
-    if (actor.id !== identityRow.kid) {
-      throw new ResolverFrameError(
-        'not_recipient',
-        `${name}: only the recipient ('${String(identityRow.kid)}') may transition this message`,
-        { recipient: identityRow.kid }
-      );
-    }
+    const loaded = await loadAsRecipient(installCtx, ctx, args, name, ID_ONLY);
+    if (loaded === null) return null;
+    const { ds, message, actor } = loaded;
 
     // Compare-and-set on the status this read saw: two sessions sharing a kid
     // can transition one message concurrently, and an unconditional write let
@@ -515,12 +539,91 @@ function transitionResolver(
   };
 }
 
+/** How long a claim holds before another instance may take the message. */
+export const CLAIM_TTL_MS = 10 * 60_000;
+
+const CLAIM_PARAMS: Record<string, FieldDef> = { id: field.string(), instance: field.string() };
+const CLAIM_PARAM_NAMES: ReadonlySet<string> = new Set(Object.keys(CLAIM_PARAMS));
+
+/**
+ * claimAgentMessage: one writer takes a message before acting on it. Sessions
+ * in one repo share a kid and are all handed the same mail, so the claim is
+ * keyed on the `instance` each reports. Exactly one concurrent claim wins; the
+ * rest are refused `already_claimed` with the holder. A claim older than
+ * CLAIM_TTL_MS may be taken over, so a session that claims and dies does not
+ * hold the message forever. `instance` is the caller's own word, as on send:
+ * the claim coordinates writers that cooperate and stops none that does not.
+ */
+function claimResolver(installCtx: NamespaceInstallContext): TypedResolver<Row | null> {
+  const name = 'claimAgentMessage';
+  return async (ctx: RequestContext, args: ResolverArgs): Promise<Row | null> => {
+    const loaded = await loadAsRecipient(installCtx, ctx, args, name, CLAIM_PARAM_NAMES);
+    if (loaded === null) return null;
+    const { ds, message, actor } = loaded;
+    const instance = args.params?.instance;
+    if (typeof instance !== 'string' || instance.length === 0) {
+      throw new ResolverFrameError(
+        'missing_instance',
+        `${name}: params.instance is required (the session or process claiming, e.g. 'session:1a2b3c4d')`,
+        { field: 'instance' }
+      );
+    }
+
+    let current: Row | null = message;
+    for (let attempt = 0; attempt < 3 && current !== null; attempt++) {
+      if (current.status === 'acked') {
+        throw new ResolverFrameError(
+          'already_acked',
+          `${name}: the message is already acked by '${String(current.ackedBy)}'; there is nothing left to act on`,
+          { id: current.id, ackedBy: current.ackedBy, ackedAt: current.ackedAt }
+        );
+      }
+      const heldBy = current.claimedBy ?? null;
+      const heldAt = current.claimedAt ?? null;
+      const heldSince = heldAt instanceof Date ? heldAt.getTime() : Date.parse(String(heldAt));
+      if (heldBy !== null && ctx.now.getTime() - heldSince < CLAIM_TTL_MS) {
+        if (heldBy === instance) return current;
+        const since = new Date(heldSince).toISOString();
+        const until = new Date(heldSince + CLAIM_TTL_MS).toISOString();
+        throw new ResolverFrameError(
+          'already_claimed',
+          `${name}: already claimed by '${String(heldBy)}' at ${since}; do not act on it. The claim lapses at ${until}`,
+          { id: current.id, claimedBy: heldBy, claimedAt: since, claimableAt: until }
+        );
+      }
+      // Compare-and-set on the claim this read saw, so of two writers taking
+      // an unclaimed or lapsed message only the first write matches. The
+      // time is written and matched as a Date: stores compare a Date by
+      // instant, where a string would have to equal the stored spelling.
+      const { matched, row } = await ds.conditionalUpdate(
+        TYPE,
+        current.id as string,
+        { claimedBy: heldBy, claimedAt: heldAt === null ? null : new Date(heldSince) },
+        { claimedBy: instance, claimedAt: ctx.now },
+        actor,
+        ctx.now
+      );
+      if (matched && row !== null) {
+        args.onWrite?.({ ns: ds.namespace, type: TYPE, id: row.id, operation: 'update', row });
+        return row;
+      }
+      current = await resolveEntityRow(ds, TYPE, message.id as string);
+    }
+    if (current === null) return null;
+    throw new ResolverFrameError(
+      'conflict',
+      `${name}: the message kept changing while it was being claimed; retry`,
+      { id: message.id }
+    );
+  };
+}
+
 /**
  * Register AgentMessage's whole surface. The type declares `autoCrud: false`,
  * so defineNamespace installed nothing for it and this function owns the lot:
  * the type entry, get/update/delete — same resolvers and same params/returns
  * installAutoCrud would have emitted — plus the custom family (sendAgentMessage,
- * markAgentMessageRead, ackAgentMessage). What is deliberately absent is
+ * markAgentMessageRead, ackAgentMessage, claimAgentMessage). What is deliberately absent is
  * `createAgentMessage`: an advertised mutation the route only denies teaches
  * callers to build a shape that cannot work, and the refusal reads like a
  * grant problem. Field defs arrive pre-augmentation; the reserved engine
@@ -646,4 +749,13 @@ export function installMailboxMutations(
       fields
     });
   }
+  ctx.registry.register('claimAgentMessage', {
+    resolver: claimResolver(ctx),
+    kind: 'mutation',
+    verb: 'update',
+    params: CLAIM_PARAMS,
+    returns: field.struct(fields, { nullable: true }),
+    ...(transitionPolicy !== undefined ? { policy: transitionPolicy } : {}),
+    fields
+  });
 }
