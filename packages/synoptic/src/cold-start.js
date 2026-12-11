@@ -25,7 +25,7 @@ import { sessionMailDisposition } from './inbox-push.js';
 import { renderRuleIndex } from './index-render.js';
 import { createProjectionAudit } from './projection-audit.js';
 import { projectWhere } from './scope.js';
-import { renderSessionBlock } from './session.js';
+import { renderSessionBlock, sessionInstance } from './session.js';
 import { substrateQuery } from './substrate-http.js';
 import { loadActiveTasks, renderTasks } from './tasks.js';
 
@@ -221,7 +221,10 @@ export async function runColdStart(opts) {
             ? `Agent mail: ${unreadCount(count)} unread, routed to session ${env.SYNOPTIC_INBOX_SESSION.trim()}. Change SYNOPTIC_INBOX_SESSION if that session has ended.`
             : '';
         }
-        return renderInbox(messages ?? [], { ns: namespace });
+        return renderInbox(messages ?? [], {
+          ns: namespace,
+          instance: sessionInstance(sessionId)
+        });
       } catch (err) {
         return `<!-- inbox unavailable: ${String(err?.message ?? err)} -->`;
       }

@@ -28,6 +28,7 @@ export default defineConfig([
   { ...shared, entry: { 'inbox-stop': `${HOST}/inbox-stop-entry.js` } },
   { ...shared, entry: { 'inbox-prompt': `${HOST}/inbox-prompt-entry.js` } },
   { ...shared, entry: { 'inbox-watch': `${HOST}/inbox-watch-entry.js` } },
+  { ...shared, entry: { 'inbox-claim': `${HOST}/inbox-claim-entry.js` } },
   // The hooks module: runs in Claude Code's module environment — no Node,
   // no dynamic import(). Everything bundled except `claude-code`, whose runtime
   // exports (`update`) the engine supplies. bridge-bundle.test.js holds all three.

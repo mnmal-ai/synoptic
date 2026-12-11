@@ -292,7 +292,13 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
       }
       const parts = [await doc];
       if (later)
-        parts.push(await bounded(() => promptHookContext(access(env)), INBOX_TIMEOUT_MS, ''));
+        parts.push(
+          await bounded(
+            () => promptHookContext({ ...access(env), sessionId: id }),
+            INBOX_TIMEOUT_MS,
+            ''
+          )
+        );
       const seen = recalled.get(id) ?? new Set<string>();
       recalled.set(id, seen);
       parts.push(
@@ -314,7 +320,11 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   pi.on('session_stop', async (event, ctx) => {
     try {
       if (event.stop_hook_active) return undefined;
-      const nudge = await bounded(() => inboxStopNudge(access(env)), INBOX_TIMEOUT_MS, null);
+      const nudge = await bounded(
+        () => inboxStopNudge({ ...access(env), sessionId: ctx.sessionManager.getSessionId() }),
+        INBOX_TIMEOUT_MS,
+        null
+      );
       if (nudge === null) return undefined;
       const id = ctx.sessionManager.getSessionId();
       const done = nudged.get(id) ?? new Set<string>();

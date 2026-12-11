@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocketServer } from 'ws';
 import { sessionMailEnabled } from '../../synoptic/src/inbox-push.js';
 import { handleHook } from '../src/hook.js';
 import { fromRow, renderMailNotice } from '../src/mail-entry.js';
-import { deliverMailTurn } from '../src/mail-turn.js';
+import { deliverMailTurn, startMailTurn } from '../src/mail-turn.js';
 import { prepareWakeBudget } from '../src/wake-budget.js';
 
 test('session opt-out and explicit target use exact session IDs', () => {
@@ -117,6 +120,51 @@ test('an idle chat receives the notice through a normal turn without a queue ite
     ['thread/read', 'thread/resume', 'turn/start']
   );
   assert.equal(calls[2][1].input[0].text, 'Actual mail text');
+});
+
+test('the socket ignores colliding requests and stays attached until the mail turn completes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortext-app-server-'));
+  const socketPath = join(dir, 'app.sock');
+  const http = createServer();
+  const server = new WebSocketServer({ server: http });
+  const thread = { id: 'destination', status: { type: 'idle' } };
+  const turn = { id: 'mail-turn', status: 'inProgress' };
+  let notified = false;
+  server.on('connection', (client) => {
+    client.on('message', async (bytes) => {
+      const { id, method } = JSON.parse(bytes.toString());
+      if (id === undefined) return;
+      const send = (frame) => client.send(JSON.stringify(frame));
+      if (method === 'thread/resume') send({ id, method: 'server/request' });
+      send({ id, result: { thread, turn } });
+      if (method === 'turn/start') {
+        await delay(30);
+        if (client.readyState !== client.OPEN) return;
+        notified = true;
+        send({
+          method: 'turn/completed',
+          params: { threadId: thread.id, turn: { ...turn, status: 'completed' } }
+        });
+      }
+    });
+  });
+  try {
+    await new Promise((resolve) => http.listen(socketPath, resolve));
+    const delivered = await startMailTurn({
+      socketPath,
+      threadId: thread.id,
+      notice: 'Mail brief',
+      messageId: 'message',
+      signal: AbortSignal.timeout(3000)
+    });
+    assert.equal(delivered, true);
+    assert.equal(notified, true);
+  } finally {
+    for (const client of server.clients) client.terminate();
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => http.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('chained mail replies share two wake slots for their destination Codex chat', async () => {

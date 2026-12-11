@@ -20,7 +20,7 @@ try {
   if (auth.warning !== null) process.stderr.write(auth.warning);
   const out = await promptHookContext({
     routeBySession: true,
-    sessionId: input?.session_id ?? null,
+    sessionId: typeof input?.session_id === 'string' ? input.session_id : null,
     env,
     fetchImpl: makeSignedFetch(auth.getAuthHeader)
   });

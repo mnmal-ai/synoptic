@@ -1,5 +1,13 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { promptHookContext, stopHookDecision } from '../src/inbox-hooks.js';
+import {
+  CLAUDE_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_BRIEF_WAKE,
+  CODEX_MAIL_HEADER
+} from '../src/inbox-push.js';
 
 const KID = 'substrate-claude@Desk';
 const ENV = { SUBSTRATE_URL: 'https://h:3100', SUBSTRATE_AGENT_KEY_ID: KID };
@@ -37,6 +45,28 @@ function unread(shortId, subject, from = 'app-claude@Desk') {
 }
 
 describe('stopHookDecision', () => {
+  it('skips a display-only turn in either transcript and checks again on the next user turn', async () => {
+    const { fetchImpl, calls } = route({ messages: [unread(14, 'Review follow-up')] });
+    const folder = await mkdtemp(join(tmpdir(), 'cortext-stop-'));
+    const transcript_path = join(folder, 'transcript.jsonl');
+    const stop = () => stopHookDecision({ input: { transcript_path }, env: ENV, fetchImpl });
+    const codex = (message) => ({ type: 'event_msg', payload: { type: 'user_message', message } });
+    const claude = (content) => ({ type: 'user', message: { role: 'user', content } });
+    const write = (rows) =>
+      writeFile(transcript_path, rows.map((r) => JSON.stringify(r)).join('\n'));
+    try {
+      await write([codex(`${CODEX_MAIL_HEADER}\n#14 from peer\n\n${CODEX_MAIL_BRIEF_WAKE}`)]);
+      expect(await stop()).toBeNull();
+      await write([claude(CLAUDE_MAIL_BRIEF_WAKE), claude([{ type: 'tool_result' }])]);
+      expect(await stop()).toBeNull();
+      expect(calls).toHaveLength(0);
+      await write([claude(CLAUDE_MAIL_BRIEF_WAKE), claude('Now handle the review.')]);
+      expect(JSON.parse(await stop())).toMatchObject({ decision: 'block' });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('blocks the stop with a compact summary when unread mail exists', async () => {
     const { fetchImpl } = route({ messages: [unread(14, 'ask 5 follow-up')] });
     const out = await stopHookDecision({ input: {}, env: ENV, fetchImpl });
@@ -337,5 +367,75 @@ describe('a full inbox page is a lower bound', () => {
       fetchImpl
     });
     expect(out).toContain('50+ unread');
+  });
+});
+
+describe('mail claimed by another session of the identity', () => {
+  const SESSION = '1a2b3c4d-0000-4000-8000-000000000000';
+  const claimed = (shortId, by, ageMs) => ({
+    ...unread(shortId, `subject ${shortId}`),
+    claimedBy: by,
+    claimedAt: new Date(Date.now() - ageMs).toISOString()
+  });
+  const OTHER = 'session:bbbbbbbb';
+  const MINUTE = 60_000;
+
+  it('does not hold the turn open when every unread message is taken', async () => {
+    const { fetchImpl } = route({ messages: [claimed(14, OTHER, MINUTE)] });
+    const out = await stopHookDecision({ input: { session_id: SESSION }, env: ENV, fetchImpl });
+    expect(out).toBeNull();
+  });
+
+  it('holds the turn for the rest, counts the taken apart and says how to claim', async () => {
+    const { fetchImpl } = route({
+      messages: [
+        claimed(14, OTHER, MINUTE),
+        unread(15, 'free'),
+        claimed(16, 'session:1a2b3c4d', MINUTE)
+      ]
+    });
+    const out = await stopHookDecision({ input: { session_id: SESSION }, env: ENV, fetchImpl });
+    const { reason } = JSON.parse(out);
+    expect(reason).toContain('2 unread agent message(s)');
+    expect(reason).toContain('#15 (id uuid-15)');
+    expect(reason).toContain('#16 (id uuid-16)');
+    expect(reason).not.toContain('uuid-14');
+    expect(reason).toContain(
+      '1 more unread (#14) taken by another session of this identity: leave it.'
+    );
+    expect(reason).toContain(
+      'cortext/claimAgentMessage { id: "<id>", instance: "session:1a2b3c4d" }'
+    );
+  });
+
+  it("holds the turn again once the other session's claim has lapsed", async () => {
+    const { fetchImpl } = route({ messages: [claimed(14, OTHER, 11 * MINUTE)] });
+    const out = await stopHookDecision({ input: { session_id: SESSION }, env: ENV, fetchImpl });
+    expect(JSON.parse(out).reason).toContain('#14');
+  });
+
+  it('a session with no id is shown everything, as before', async () => {
+    const { fetchImpl } = route({ messages: [claimed(14, OTHER, MINUTE)] });
+    const out = await stopHookDecision({ input: {}, env: ENV, fetchImpl });
+    expect(JSON.parse(out).reason).toContain('#14');
+  });
+
+  it('the prompt line leaves taken mail out of the list and counts it', async () => {
+    const { fetchImpl } = route({ messages: [claimed(14, OTHER, MINUTE), unread(15, 'free')] });
+    const out = await promptHookContext({ env: ENV, fetchImpl, sessionId: SESSION });
+    expect(out).toContain('1 unread');
+    expect(out).toContain('#15');
+    expect(out).toContain('1 more unread (#14) taken by another session');
+    const none = route({ messages: [claimed(14, OTHER, MINUTE)] });
+    expect(
+      await promptHookContext({ env: ENV, fetchImpl: none.fetchImpl, sessionId: SESSION })
+    ).toBe('');
+  });
+
+  it('asks the server for the claim fields', async () => {
+    const { fetchImpl, calls } = route({ messages: [unread(15, 'free')] });
+    await stopHookDecision({ input: { session_id: SESSION }, env: ENV, fetchImpl });
+    const frame = calls.map((c) => c['cortext/AgentMessage']).find(Boolean);
+    expect(frame.fields).toMatchObject({ claimedBy: true, claimedAt: true });
   });
 });

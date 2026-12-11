@@ -4,7 +4,11 @@ import { truncateToBudget } from '../../context-render/src/budget.js';
 import { createAgentAuth, makeSignedFetch } from '../../synoptic/src/agent-auth.js';
 import { createCortext } from '../../synoptic/src/capabilities/cortext.js';
 import { runColdStart } from '../../synoptic/src/cold-start.js';
-import { promptHookContext, stopHookDecision } from '../../synoptic/src/inbox-hooks.js';
+import {
+  isCodexMailBrief,
+  promptHookContext,
+  stopHookDecision
+} from '../../synoptic/src/inbox-hooks.js';
 import { parseMaxBytes } from '../../synoptic/src/session-start.js';
 
 const MAIL_POLICY =
@@ -63,11 +67,12 @@ export async function handleHook(
     }
     let context;
     if (event === 'UserPromptSubmit') {
+      if (isCodexMailBrief(input.prompt)) return '{}';
       context = await promptHookContext({
         routeBySession: true,
-        sessionId: input.session_id ?? null,
         env,
-        fetchImpl: signedFetch
+        fetchImpl: signedFetch,
+        sessionId: typeof input.session_id === 'string' ? input.session_id : null
       });
       if (context) context = `${MAIL_POLICY}\n${context}`;
     } else {

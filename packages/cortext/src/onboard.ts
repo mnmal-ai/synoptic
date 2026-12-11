@@ -104,6 +104,7 @@ const AGENT_MESSAGE_MUTATIONS = [
   'sendAgentMessage',
   'markAgentMessageRead',
   'ackAgentMessage',
+  'claimAgentMessage',
   'updateAgentMessage',
   'deleteAgentMessage'
 ];
@@ -348,6 +349,9 @@ function buildBody(namespace: string, retention: number): OnboardBody {
           status: `${vocabUnion(AGENT_MESSAGE_STATUS_VOCAB)} — recipient-only lifecycle, transitioned via markAgentMessageRead / ackAgentMessage exclusively`,
           ackedBy: 'ack attribution kid, server-stamped by ackAgentMessage (nullable)',
           ackedAt: 'ack timestamp, server-stamped by ackAgentMessage (nullable)',
+          claimedBy:
+            'the instance (session or process) that has taken this message to act on, set by claimAgentMessage; a claim lapses after 10 minutes unless the holder claims again (nullable)',
+          claimedAt: 'when it was claimed, server-stamped by claimAgentMessage (nullable)',
           inReplyTo:
             'UUID crossRef to the AgentMessage this replies to, set_null on delete (nullable)',
           archived:
@@ -363,7 +367,8 @@ function buildBody(namespace: string, retention: number): OnboardBody {
         },
         writeWhen: [
           "Send via sendAgentMessage with `to` as a kid list ('*' fans out to all active local identities except the sender; agents of peer servers get none)",
-          'Recipients mark lifecycle with markAgentMessageRead / ackAgentMessage'
+          'Recipients mark lifecycle with markAgentMessageRead / ackAgentMessage',
+          'Sessions sharing a kid all receive the same mail: call claimAgentMessage { id, instance } before acting on mail that leads to an outward action, and do not act when it is refused already_claimed'
         ]
       },
       MailPeer: {

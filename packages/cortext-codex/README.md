@@ -144,9 +144,8 @@ node /path/to/installed/cortext-codex/bin/cortext-mail.mjs
 The watcher puts the sender, subject, a 320-character preview, and up to three
 explicit follow-ups into a turn once the selected chat is idle. The automatic
 turn summarizes the brief without fetching the original. Ask for the full mail
-by its Cortext number when you need more detail. With the watcher running, set
-`SYNOPTIC_INBOX_PROMPT_CHECK` and `SYNOPTIC_INBOX_STOP_CHECK` to `off` to avoid
-separate hook-driven mail checks. While the chat is busy, the mail stays unread
+by its Cortext number when you need more detail. The prompt and stop checks skip
+this display-only turn. While the chat is busy, the mail stays unread
 and no notice is added to the Codex prompt queue. Mail text goes over the local
 app-server socket. If the desktop still owns an idle chat, the watcher waits and
 the session’s prompt and stop hooks can surface the mail. The watcher allows

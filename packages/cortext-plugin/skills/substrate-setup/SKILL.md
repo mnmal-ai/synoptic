@@ -336,7 +336,7 @@ operator asks for it:
 
 | key | default | set it when |
 |---|---|---|
-| `SYNOPTIC_INBOX_PREVIEW_CHARS` | 320 | Positive character limit for the pushed preview. Up to three explicit follow-ups can appear after it |
+| `SYNOPTIC_INBOX_PREVIEW_CHARS` | unset | Set a positive length, such as `320`, for a compact preview with up to three explicit follow-ups. Automatic wakes in this mode summarize the preview |
 | `SYNOPTIC_INBOX_SESSION` | unset | Set to a full Claude Code session UUID to show automatic mail only there. Set to `"off"` to mute all sessions in this repo |
 | `SYNOPTIC_INBOX_MUTED_SESSIONS` | unset | Comma-separated full session UUIDs to mute, including a session selected above |
 | `SYNOPTIC_INBOX_PUSH` | on | `"off"` returns this repo to summary lines at the prompt and at Stop. This is the rollback, and it needs no release |

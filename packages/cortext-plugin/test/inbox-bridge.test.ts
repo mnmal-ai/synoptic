@@ -32,6 +32,8 @@ const PROMPT_CHECK = 'SYNOPTIC_INBOX_PROMPT_CHECK';
 type Options = {
   respawn?: Line[][];
   env?: Record<string, string>;
+  /** What the claim helper answers for a message id. Default: this session wins. */
+  claim?: (id: string) => string;
   /** Registered above the default `turn.abort` answer, so it can refuse in its place. */
   abort?: (e: { turnId: string }) => unknown;
 };
@@ -48,7 +50,8 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
   const appended: string[] = [];
   const submitted: string[] = [];
   const aborted: string[] = [];
-  const spawns: string[][] = [];
+  const spawns: string[][] = []; // watcher runs
+  const claims: string[][] = []; // claim helper runs, as [message id, instance]
   const env = new Map<string, string>(Object.entries(opts.env ?? {}));
   const state = new Map<string, { value: unknown; version: number }>();
   const held: (() => void)[] = [];
@@ -73,6 +76,15 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
     };
   });
   on('process.spawn', async function* (_$: unknown, e: { argv: readonly string[] }) {
+    if (e.argv.some((a) => a.endsWith('/inbox-claim.mjs'))) {
+      const [id, instance] = e.argv.slice(-2);
+      claims.push([id, instance]);
+      yield {
+        stream: 'stdout',
+        text: `${JSON.stringify({ outcome: opts.claim?.(id) ?? 'won' })}\n`
+      };
+      return { value: { code: 0, signal: null } };
+    }
     spawns.push([...e.argv]);
     for (const line of queue.shift() ?? []) {
       if ('pause' in line) await clock.sleep((line as Pause).pause);
@@ -132,7 +144,7 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
     for (const release of held.splice(0)) release();
     await clock.settle();
   };
-  return { logs, clock, appended, submitted, aborted, env, state, spawns, releaseSubmits };
+  return { logs, clock, appended, submitted, aborted, env, state, spawns, claims, releaseSubmits };
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the engine's `$` as the kit hands it
@@ -198,14 +210,17 @@ test('a configured preview preserves lines and names the full body length', asyn
   expect(h.appended[0]).not.toContain('three');
 });
 
-test('the default wake shows a bounded preview and preserves a late question', async ($, on) => {
+test('a compact wake preserves late questions and leaves the mail unclaimed', async ($, on) => {
   const body = `Review passed. ${'x'.repeat(500)} HIDDEN\n\nShould we keep the fixture?`;
-  const h = harness(on, [[LIVE(true), msg(1, { body })]]);
+  const h = harness(on, [[LIVE(true), msg(1, { body })]], {
+    env: { SYNOPTIC_INBOX_PREVIEW_CHARS: '320' }
+  });
   await start($, h);
   expect(h.appended[0]).toContain('> Review passed.');
   expect(h.appended[0]).toContain('Follow-up from sender: "Should we keep the fixture?"');
   expect(h.appended[0]).not.toContain('HIDDEN');
   expect(h.submitted[0]).toContain('Do not use tools');
+  expect(h.claims).toEqual([]);
 });
 
 test('idle mail wakes once per burst when wake is on', async ($, on) => {
@@ -485,4 +500,57 @@ test('respawns of a watcher that never went live back off 5 s × 2^n to 5 min; l
   // The eighth watcher went live: the count resets, so the next respawn is 5 s away.
   await h.clock.advance(5_000);
   expect(h.spawns).toHaveLength(9);
+});
+
+const ME = 'session:1a2b3c4d';
+
+test('mail that lands mid-turn is claimed for this session before it is appended', async ($, on) => {
+  const h = harness(on, [[LIVE(), msg(1)]]);
+  await $.turn.start({ text: 'work', turnId: 't1' });
+  await start($, h);
+  expect(h.claims).toEqual([['u1', ME]]);
+  expect(h.appended).toHaveLength(1);
+  expect(h.appended[0]).toContain(`Claimed for this session (${ME}) until `);
+});
+
+test('mail another session claimed first is not appended and does not wake', async ($, on) => {
+  const h = harness(on, [[LIVE(true), msg(1), msg(2)]], {
+    claim: (id) => (id === 'u1' ? 'taken' : 'won')
+  });
+  await start($, h);
+  expect(h.claims.map(([id]) => id)).toEqual(['u1', 'u2']);
+  expect(h.appended).toHaveLength(1);
+  expect(h.appended[0]).toContain('new mail #2');
+  expect(h.submitted).toHaveLength(1);
+});
+
+test('when every claim is lost nothing is appended and nothing is submitted', async ($, on) => {
+  const h = harness(on, [[LIVE(true), msg(1)]], { claim: () => 'taken' });
+  await start($, h);
+  expect(h.appended).toEqual([]);
+  expect(h.submitted).toEqual([]);
+});
+
+test('an idle session that will not wake claims nothing and still shows the mail', async ($, on) => {
+  const h = harness(on, [[LIVE(false), msg(1)]]);
+  await start($, h);
+  expect(h.claims).toEqual([]);
+  expect(h.appended).toHaveLength(1);
+  expect(h.appended[0]).toContain('cortext/claimAgentMessage { id: "u1"');
+});
+
+test('a claim that cannot be made delivers the mail as before', async ($, on) => {
+  const h = harness(on, [[LIVE(true), msg(1)]], { claim: () => 'unknown' });
+  await start($, h);
+  expect(h.appended).toHaveLength(1);
+  expect(h.appended[0]).not.toContain('Claimed for this session');
+  expect(h.submitted).toHaveLength(1);
+});
+
+test('urgent mail and mail from this identity are never claimed', async ($, on) => {
+  const h = harness(on, [[LIVE(true), msg(1, { urgent: true }), msg(2, { fromSelf: true })]]);
+  await $.turn.start({ text: 'work', turnId: 't1' });
+  await start($, h);
+  expect(h.claims).toEqual([]);
+  expect(h.appended).toHaveLength(2);
 });
