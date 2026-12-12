@@ -1,5 +1,5 @@
 {
-  "contractVersion": ">=1.3.0 <2.0.0",
+  "contractVersion": ">=1.3.1 <2.0.0",
   "types": {
     "AgentIdentity": {
       "active": {
@@ -1986,7 +1986,7 @@
         ".:registerOnboardRoute",
         ".:runCompact"
       ],
-      "dtsDigest": "7ff6d432"
+      "dtsDigest": "515515ff"
     }
   },
   "surfaceFormat": 2

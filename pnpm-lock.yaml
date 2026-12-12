@@ -187,8 +187,8 @@ catalogs:
       specifier: 2.5.15
       version: 2.5.15
     '@mnmal-ai/substrate':
-      specifier: 1.3.0
-      version: 1.3.0
+      specifier: 1.3.1
+      version: 1.3.1
     '@opencode-ai/plugin':
       specifier: ^1.19.0
       version: 1.19.6
@@ -253,7 +253,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.3.0
+        version: 1.3.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4
@@ -271,7 +271,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.3.0
+        version: 1.3.1
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -307,7 +307,7 @@ importers:
     devDependencies:
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.3.0
+        version: 1.3.1
       '@mnmal-ai/synoptic':
         specifier: workspace:*
         version: link:../synoptic
@@ -355,7 +355,7 @@ importers:
         version: link:../context-render
       '@mnmal-ai/substrate':
         specifier: 'catalog:'
-        version: 1.3.0
+        version: 1.3.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -611,8 +611,8 @@ packages:
   '@mnmal-ai/holomap-clusterer@0.2.2':
     resolution: {integrity: sha512-86ny+zpN4LLhX0Ev9em8R5qCZpx8Xd265JBm0YlMRj2TrpVXHFJ1bKe9S9Zuc4tPAT/JzVKvDHZtBz5qPhwIMg==}
 
-  '@mnmal-ai/substrate@1.3.0':
-    resolution: {integrity: sha512-F3H1ML5JK0cmr/IC1NmhGwz9ZEt0vUojxNWGWYh9eERtI8F0cnrGJ4oRxq8/EDPdQmoyH6Nms9MxO9bolbL8WQ==}
+  '@mnmal-ai/substrate@1.3.1':
+    resolution: {integrity: sha512-DvxkcNIvGRzV5cO7N4OLmyKSkCtYHfYs2GiGjpGbs+B2LEloFUlGMOrrX2JHCdSyu78LlFoV5RqHaBx0J0on5A==}
     engines: {node: '>=26.15.0'}
     hasBin: true
 
@@ -3113,7 +3113,7 @@ snapshots:
 
   '@mnmal-ai/holomap-clusterer@0.2.2': {}
 
-  '@mnmal-ai/substrate@1.3.0':
+  '@mnmal-ai/substrate@1.3.1':
     dependencies:
       '@fastify/compress': 9.2.2
       '@fastify/cors': 11.3.1
