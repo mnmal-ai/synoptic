@@ -17,7 +17,7 @@ function read(dir: string, name: string): string {
 }
 
 describe('opencode skills stay identical to the Claude skin source', () => {
-  for (const name of ['council', 'todos']) {
+  for (const name of ['council', 'substrate-reference', 'todos']) {
     it(`${name}/SKILL.md is byte-identical`, () => {
       expect(read(OURS, name)).toBe(read(SOURCE, name));
     });

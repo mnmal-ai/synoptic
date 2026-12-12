@@ -401,7 +401,7 @@ test('MCP fails loudly without a usable identity instead of starting anonymously
 });
 
 test('shared council and todo skill pointers stay identical to the existing adapters', () => {
-  for (const skill of ['council', 'todos']) {
+  for (const skill of ['council', 'substrate-reference', 'todos']) {
     assert.equal(
       readFileSync(join(ROOT, `skills/${skill}/SKILL.md`), 'utf8'),
       readFileSync(join(ROOT, `../cortext-plugin/skills/${skill}/SKILL.md`), 'utf8')
