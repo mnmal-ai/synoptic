@@ -127,20 +127,23 @@ const OWN_VERSION: string | null = (() => {
 
 /**
  * Leads the cold-start: small models abandon a tool after one rejected call.
- * `act` is named only when the session has it (OMP calls it `mcp__substrate_act`),
- * so a session without the tool is never told to use it.
+ * Empty when the session has no substrate tool, and `act` is named only when the
+ * session has it (OMP calls it `mcp__substrate_act`), so a session is never told
+ * to use a tool it lacks. The rule covers the context store, not the repo's code.
  */
 export function substrateAccessLine(toolNames: readonly unknown[]): string {
-  const act = toolNames.some((n) => typeof n === 'string' && /substrate.*_act$/.test(n));
+  const names = toolNames.filter((n) => typeof n === 'string' && /substrate/.test(n)) as string[];
+  if (names.length === 0) return '';
+  const act = names.some((n) => /substrate.*_act$/.test(n));
   return (
-    `Substrate access: use only the substrate MCP tools (${act ? 'act, ' : ''}query, mutate, recall, schema, run). ` +
+    `Substrate access: read and write the context store only through the substrate MCP tools (${act ? 'act, ' : ''}query, mutate, recall, schema, run). ` +
     (act
       ? 'For context-store writes and simple lookups use act first, with a short sketch: ' +
         '`close Todo #12`, `create Todo title="…" area=x priority=high project=<repo>`, ' +
         "`find Todo status=open fields=title`. `? Todo` lists a type's actions. "
       : '') +
     'When a call is rejected, read the error, fix the payload and call the same tool again. ' +
-    'Never import the Substrate SDK, read a key file or hand-sign HTTP requests.\n\n'
+    'To reach the context store, never import the Substrate SDK, read a key file or hand-sign HTTP requests.\n\n'
   );
 }
 
