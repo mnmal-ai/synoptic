@@ -29,7 +29,9 @@ function msg(id: string, extra: Partial<PushMessage> = {}): PushMessage {
   };
 }
 
-function harness(opts: { wake?: boolean; failSynthetic?: boolean } = {}) {
+function harness(opts: { wake?: boolean; failSynthetic?: boolean; claims?: boolean } = {}) {
+  // The first stamp to claim an id holds it, as the server decides it.
+  const holders = new Map<string, string>();
   const synthetic: SyntheticInput[] = [];
   const interrupts: string[] = [];
   const timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
@@ -57,7 +59,13 @@ function harness(opts: { wake?: boolean; failSynthetic?: boolean } = {}) {
       return () => {
         t.live = false;
       };
-    }
+    },
+    ...(opts.claims && {
+      claim: async (id: string, instance: string) => {
+        if (!holders.has(id)) holders.set(id, instance);
+        return { outcome: holders.get(id) === instance ? 'won' : 'taken' };
+      }
+    })
   };
   const bridge = createInboxBridge(deps);
   const advance = (ms: number) => {
@@ -75,7 +83,7 @@ function harness(opts: { wake?: boolean; failSynthetic?: boolean } = {}) {
   };
   const end = (sid: string) =>
     bridge.onEvent({ type: 'session.execution.succeeded', data: { sessionID: sid } });
-  return { bridge, synthetic, interrupts, advance, start, end };
+  return { bridge, synthetic, interrupts, advance, start, end, holders };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -91,6 +99,44 @@ describe('held mail', () => {
     h.start('b');
     await flush();
     expect(h.synthetic).toEqual([]);
+  });
+});
+
+describe('claim on delivery', () => {
+  it('hands mail to one busy session and shows it as claimed there', async () => {
+    const h = harness({ claims: true });
+    h.start('a');
+    h.start('b');
+    await h.bridge.onWatch(msg('m1'));
+    expect(h.synthetic.map((s) => s.sessionID)).toEqual(['a']);
+    expect(h.synthetic[0]?.text).toContain('Claimed for this session (session:a) until');
+    // The session that lost is not offered it again on a re-sent snapshot.
+    await h.bridge.onWatch(msg('m1'));
+    expect(h.synthetic).toHaveLength(1);
+  });
+
+  it('shows nothing when a session outside this process holds the claim', async () => {
+    const h = harness({ claims: true, wake: true });
+    h.holders.set('m1', 'session:elsewhere');
+    h.start('a');
+    await h.bridge.onWatch(msg('m1'));
+    h.end('a');
+    h.holders.set('m2', 'session:elsewhere');
+    await h.bridge.onWatch(msg('m2'));
+    expect(h.synthetic).toEqual([]);
+  });
+
+  it('claims for the session a wake starts, and never claims urgent or own mail', async () => {
+    const h = harness({ claims: true, wake: true });
+    h.bridge.track('a');
+    h.bridge.onPrompt('a');
+    await h.bridge.onWatch(msg('m1'));
+    expect(h.synthetic[0]?.delivery).toBe('queue');
+    expect(h.synthetic[0]?.text).toContain('Claimed for this session (session:a) until');
+    h.start('a');
+    await h.bridge.onWatch(msg('m2', { urgent: true }));
+    await h.bridge.onWatch(msg('m3', { fromSelf: true }));
+    expect([...h.holders.keys()]).toEqual(['m1']);
   });
 });
 

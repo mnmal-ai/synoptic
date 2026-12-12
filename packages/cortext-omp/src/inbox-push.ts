@@ -4,11 +4,14 @@
 // into a turn in progress, or, with SYNOPTIC_INBOX_WAKE=on, starts a turn in
 // an idle session. Without wake an idle session gets the message appended and
 // reads it on its next turn. Own mail and held mail (another server's, not
-// allowlisted) are never pushed. Allowlisted urgent mail (SYNOPTIC_INBOX_
+// allowlisted) are never pushed. Mail a turn is about to read (one in progress,
+// or the wake this delivery starts) is claimed for the session first, so of
+// several sessions on one key only one is handed it. Allowlisted urgent mail (SYNOPTIC_INBOX_
 // URGENT_FROM) preempts a busy turn: the running turn is interrupted and the
 // mail queued to resume it (3 per hour, 20 s grace for a tool in flight).
 // Nothing here throws into OMP.
 
+import { claimMessage } from '../../synoptic/src/inbox-claim.js';
 import {
   createBudget,
   readInboxKnobs,
@@ -64,6 +67,7 @@ type Deps = {
   runWatcher: typeof sharedWatcher;
   now: () => number;
   after: (ms: number, fn: () => void) => () => void;
+  claim?: typeof claimMessage;
 };
 
 const DELIVERED_CAP = 500;
@@ -102,7 +106,7 @@ function ompUrgentNotice(m: WatchMessage, interrupted: boolean): string {
 /** Starts the watcher unless push is off or there is no identity. Returns the stop function. */
 export function startInboxPush(
   send: SendMessage,
-  access: { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch },
+  access: { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch; instance?: string | null },
   deps: Deps = { runWatcher: sharedWatcher, now: Date.now, after: defaultAfter }
 ): InboxPush {
   const { env } = access;
@@ -118,6 +122,8 @@ export function startInboxPush(
     };
   }
   const ns = env.SUBSTRATE_NAMESPACE ?? 'cortext';
+  const instance = access.instance ?? null;
+  const claim = deps.claim ?? claimMessage;
   // Same caps as the OpenCode bridge: a chatty peer cannot drive turns unattended.
   const wakes = createBudget({ perHour: 6, perThread: 2 });
   const preemptions = createBudget({ perHour: 3 });
@@ -142,7 +148,7 @@ export function startInboxPush(
   type Pending = { m: WatchMessage; cancel: () => void };
   const pending = new Map<string, Pending>();
 
-  const row = (m: WatchMessage) => renderPushRow(m, ns);
+  const row = (m: WatchMessage) => renderPushRow(m, ns, { instance, nowMs: deps.now() });
 
   /** Interrupt the running turn, then queue the mail to resume it. */
   const preempt = (m: WatchMessage): void => {
@@ -206,12 +212,34 @@ export function startInboxPush(
     }
 
     const triggerTurn = knobs.wake && wakes.take(m, deps.now());
-    try {
-      send({ customType: INBOX_CUSTOM_TYPE, content: row(m), display: true }, { triggerTurn });
-      markDelivered();
-    } catch {
-      // OMP refused the send; the prompt hook and the stop check still surface the mail.
+    const deliver = (shown: WatchMessage): void => {
+      try {
+        send(
+          { customType: INBOX_CUSTOM_TYPE, content: row(shown), display: true },
+          { triggerTurn }
+        );
+        markDelivered();
+      } catch {
+        // OMP refused the send; the prompt hook and the stop check still surface the mail.
+        delivered.delete(m.id);
+      }
+    };
+    // An idle session that will not wake claims nothing, so it cannot hold mail it is not working on.
+    if (instance === null || !(busy || triggerTurn)) {
+      deliver(m);
+      return;
     }
+    markDelivered(); // before the wait, so a row the watcher re-sends is not delivered twice
+    void claim({ env, fetchImpl, id: m.id, instance }).then(({ outcome }) => {
+      if (signal.aborted || disposed) return;
+      // Another session has it, or it is closed: not shown here.
+      if (outcome === 'taken' || outcome === 'done') return;
+      deliver(
+        outcome === 'won'
+          ? { ...m, claimedBy: instance, claimedAt: new Date(deps.now()).toISOString() }
+          : m
+      );
+    });
   };
 
   // Fixed once, so a respawned watcher still delivers mail that arrived while it was down.

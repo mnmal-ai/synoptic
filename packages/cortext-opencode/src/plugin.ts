@@ -83,6 +83,7 @@ import type { Plugin as V1Plugin } from '@opencode-ai/plugin';
 import { createAgentAuth, makeSignedFetch } from '../../synoptic/src/agent-auth.js';
 import { runColdStart, truncateToBudget } from '../../synoptic/src/cold-start.js';
 import { readOrNull } from '../../synoptic/src/fs-safe.js';
+import { claimMessage } from '../../synoptic/src/inbox-claim.js';
 import { inboxStopNudge, promptHookContext } from '../../synoptic/src/inbox-hooks.js';
 import { readInboxKnobs } from '../../synoptic/src/inbox-push.js';
 import { runWatcher } from '../../synoptic/src/inbox-watch.js';
@@ -650,7 +651,8 @@ async function setup(ctx: PluginContext): Promise<() => void> {
       after: (ms, fn) => {
         const t = setTimeout(fn, ms);
         return () => clearTimeout(t);
-      }
+      },
+      claim: (id, instance) => claimMessage({ ...access, id, instance })
     });
     push = { bridge, access, enabled: knobs.push };
   } catch {
