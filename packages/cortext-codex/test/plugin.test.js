@@ -389,6 +389,21 @@ test('MCP launcher uses the same settings identity and keeps stdio clean', async
   );
 });
 
+test('the MCP launch exposes act unless the environment names its own tool set', () => {
+  const env = {
+    SUBSTRATE_URL: 'http://127.0.0.1:9',
+    SUBSTRATE_AGENT_KEY_ID: 'test-codex@Box',
+    SUBSTRATE_AGENT_KEY_PATH: '/abs/key'
+  };
+  const mcp = { command: '/abs/node', args: [] };
+  assert.equal(mcpInvocation({ cwd: '/abs', env, mcp }).env.SUBSTRATE_MCP_TOOLS, 'core,act');
+  assert.equal(
+    mcpInvocation({ cwd: '/abs', env: { ...env, SUBSTRATE_MCP_TOOLS: 'core' }, mcp }).env
+      .SUBSTRATE_MCP_TOOLS,
+    'core'
+  );
+});
+
 test('MCP fails loudly without a usable identity instead of starting anonymously', async () => {
   const cwd = workspace({
     SUBSTRATE_URL: 'http://127.0.0.1:9',
