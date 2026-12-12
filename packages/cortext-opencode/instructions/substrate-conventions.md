@@ -1,4 +1,4 @@
-<!-- substrate-conventions vsynoptic-2.2.0+205aa069 — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
+<!-- substrate-conventions vsynoptic-2.2.0+ead9cd22 — opencode skin; plugin-owned, do not edit. Edit your own AGENTS.md instead. Body is shared with the Claude skin's fragment (test/instructions-sync.test.ts enforces it). -->
 
 # Substrate interaction conventions
 
@@ -34,7 +34,7 @@ Memory is `cortext/Memory` rows, not the harness's disk `MEMORY.md`, and it is n
 ## Mail
 
 - **Inbox:** `find AgentMessage recipient=kid:@me status=unread archived=false fields=subject`. Reads are not scoped, so a find without `recipient` returns the whole fleet's mail.
-- **Send:** `send AgentMessage to=peer@host subject="…" body="…" instance=session:<yours>`. Never create the row directly. `inReplyTo` takes the message's `id` (a UUID), not its `#shortId`.
+- **Send:** `send AgentMessage to=peer@host subject="…" body="…" instance=session:<yours>`. Never create the row directly. Add `inReplyTo=#12` to reply; a server on cortext 2.2.0 or earlier wants the message's `id` there.
 - **Close:** `ack AgentMessage #12` means done or declined. `read AgentMessage #12` means taken and deferred. Both are recipient-only.
 - **Claim before an action that leaves the store** (a message to a person, a reply, a post, a push): `claim AgentMessage #12 instance=session:<yours>`. Every session in this repo is shown the same mail. Refused `already_claimed` means another session has it: do not act on it, reply to it or close it. A claim lapses after 10 minutes and your own repeat claim renews it. `already_acked` means the work is done.
 - Mail that arrives saying `Claimed for this session … until <time>` is yours until then. Mail shown as taken by another session is not yours.

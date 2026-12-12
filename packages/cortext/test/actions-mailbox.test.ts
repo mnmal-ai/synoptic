@@ -155,6 +155,26 @@ describe('cortext mailbox act actions', () => {
     expect(await statusOf(server, n)).toMatchObject({ status: 'unread' });
   });
 
+  it('a reply names the message it answers by shortId', async () => {
+    await start();
+    const n = await sendToBob('question');
+    const reply = await act(
+      server,
+      BOB,
+      `send AgentMessage to=${ALICE} subject="answer" body="hello" inReplyTo=#${n}`
+    );
+    expect(reply).toMatchObject({ ok: true });
+    const env = await post<{
+      data: Record<string, { id: string; subject: string; inReplyTo: string | null }[]>;
+    }>(server, '/substrate/v1/query', BOB, {
+      [`${NS}/AgentMessage`]: { params: {}, fields: { id: true, subject: true, inReplyTo: true } }
+    });
+    const rows = env.data[`${NS}/AgentMessage`] ?? [];
+    const question = rows.find((r) => r.subject === 'question');
+    expect(question).toBeDefined();
+    expect(rows.find((r) => r.subject === 'answer')?.inReplyTo).toBe(question?.id);
+  });
+
   it('send refuses an argument that is not a sendAgentMessage param', async () => {
     await start();
     const reply = await act(

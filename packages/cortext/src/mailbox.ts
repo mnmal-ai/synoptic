@@ -728,7 +728,9 @@ export function installMailboxMutations(
     resolver: sendResolver(ctx, createMessage, relay),
     kind: 'mutation',
     verb: 'create',
-    params: SEND_PARAMS,
+    // inReplyTo takes the type's own reference def, so an `act` sketch can name the
+    // message replied to by shortId.
+    params: { ...SEND_PARAMS, ...(fields.inReplyTo && { inReplyTo: fields.inReplyTo }) },
     returns: field.list(messageStruct),
     policy: sendPolicy,
     fields
