@@ -8486,29 +8486,42 @@ async function runColdStart(opts) {
 			}
 		})() : Promise.resolve("");
 		const rulesKey = `${namespace}/AgentRule`;
+		const identityKey = `${namespace}/AgentIdentity`;
+		let operator = null;
 		const rulesP = (async () => {
 			const rows = [];
 			let cursor;
 			for (let page = 0; page < 20; page++) {
 				let pagination = {};
-				const data = await substrateQuery(substrateUrl, { [rulesKey]: {
-					params: {
-						where: {
-							...projectWhere(projectSlug),
-							active: { eq: true }
+				const data = await substrateQuery(substrateUrl, {
+					[rulesKey]: {
+						params: {
+							where: {
+								...projectWhere(projectSlug),
+								active: { eq: true }
+							},
+							limit: 200,
+							...cursor !== void 0 ? { cursor } : {}
 						},
-						limit: 200,
-						...cursor !== void 0 ? { cursor } : {}
+						fields: {
+							shortId: true,
+							category: true,
+							severity: true,
+							pinned: true,
+							synopsis: true,
+							operator: true
+						}
 					},
-					fields: {
-						shortId: true,
-						category: true,
-						severity: true,
-						pinned: true,
-						synopsis: true
-					}
-				} }, {
+					...page === 0 && agentKid ? { [identityKey]: {
+						params: {
+							where: { kid: { eq: agentKid } },
+							limit: 1
+						},
+						fields: { operator: true }
+					} } : {}
+				}, {
 					fetchImpl,
+					expectUnknown: ["operator"],
 					onUnexpectedProjection: (entries) => projectionAudit.record(entries),
 					onFrameFailure: (k, d) => projectionAudit.recordFailure(k, d),
 					onPagination: (p) => {
@@ -8516,7 +8529,8 @@ async function runColdStart(opts) {
 					}
 				});
 				if (!(rulesKey in data)) return data;
-				rows.push(...data[rulesKey]);
+				if (page === 0) operator = data[identityKey]?.[0]?.operator ?? null;
+				rows.push(...data[rulesKey].filter((r) => (r.operator ?? null) === null || r.operator === operator));
 				const { hasMore, nextCursor } = pagination[rulesKey] ?? {};
 				if (!hasMore) return { [rulesKey]: rows };
 				if (nextCursor === void 0) throw new Error(`${rulesKey}: hasMore with no nextCursor`);

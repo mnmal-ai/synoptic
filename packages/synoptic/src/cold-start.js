@@ -237,6 +237,9 @@ export async function runColdStart(opts) {
       : Promise.resolve('');
 
     const rulesKey = `${namespace}/AgentRule`;
+    const identityKey = `${namespace}/AgentIdentity`;
+    // The person who runs this agent, read beside the first page of rules.
+    let operator = null;
     // Pages to the end: a `must` past the first page would otherwise drop silently.
     const rulesP = (async () => {
       const rows = [];
@@ -257,12 +260,23 @@ export async function runColdStart(opts) {
                 category: true,
                 severity: true,
                 pinned: true,
-                synopsis: true
+                synopsis: true,
+                operator: true
               }
-            }
+            },
+            ...(page === 0 && agentKid
+              ? {
+                  [identityKey]: {
+                    params: { where: { kid: { eq: agentKid } }, limit: 1 },
+                    fields: { operator: true }
+                  }
+                }
+              : {})
           },
           {
             fetchImpl,
+            // A server older than the field answers without it; every rule then binds.
+            expectUnknown: ['operator'],
             onUnexpectedProjection: (entries) => projectionAudit.record(entries),
             onFrameFailure: (k, d) => projectionAudit.recordFailure(k, d),
             onPagination: (p) => {
@@ -271,7 +285,11 @@ export async function runColdStart(opts) {
           }
         );
         if (!(rulesKey in data)) return data;
-        rows.push(...data[rulesKey]);
+        if (page === 0) operator = data[identityKey]?.[0]?.operator ?? null;
+        // A rule with an operator binds only that person's agents.
+        rows.push(
+          ...data[rulesKey].filter((r) => (r.operator ?? null) === null || r.operator === operator)
+        );
         const { hasMore, nextCursor } = pagination[rulesKey] ?? {};
         if (!hasMore) return { [rulesKey]: rows };
         if (nextCursor === undefined) throw new Error(`${rulesKey}: hasMore with no nextCursor`);

@@ -207,7 +207,9 @@ function buildBody(namespace: string, retention: number): OnboardBody {
           synopsis: 'short retrieval-optimized summary; primary embedding source (nullable)',
           rationale: 'why the rule exists (not indexed)',
           expressesConcept: 'UUID crossRef to Concept, set_null on delete (nullable)',
-          archived: 'true if retired'
+          archived: 'true if retired',
+          operator:
+            "whose agents the rule binds: the person who runs them, matched against AgentIdentity.operator; null = every agent (nullable). Set it on a rule about one person's accounts, repos or setup"
         },
         writeWhen: [
           'When the user gives durable operational guidance — corrections and confirmed approaches alike'
@@ -322,6 +324,8 @@ function buildBody(namespace: string, retention: number): OnboardBody {
           kid: "wire identity (e.g. 'peer-claude@host-a'); matches a registered _system/Key kid by convention",
           project: 'repo basename; null = cross-cutting/fleet identity',
           host: 'machine hostname',
+          operator:
+            "the person who runs this agent, e.g. 'alex' (nullable). Cold-start shows the agent the AgentRules whose operator is null or this value; without one it sees only rules with no operator",
           displayName: 'optional human-friendly name (nullable)',
           description:
             'optional blurb (not indexed, nullable). Fill it in on your own row: agents on peer servers see it in the directory',
