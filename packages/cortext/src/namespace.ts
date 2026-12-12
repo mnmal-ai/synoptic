@@ -566,7 +566,10 @@ export function buildClaudeNamespace(
           onDelete: 'set_null'
         }),
         archived: field.boolean({ default: false }),
-        project: field.string({ nullable: true, indexed: true })
+        project: field.string({ nullable: true, indexed: true }),
+        // Whose agents the rule binds: the person who runs them, matched against
+        // AgentIdentity.operator at cold-start. Null binds every agent.
+        operator: field.string({ nullable: true, indexed: true })
       },
       embed: {
         // Category is folded in as a topical anchor.
@@ -782,6 +785,10 @@ export function buildClaudeNamespace(
         // (claude-code@host-a).
         project: field.string({ nullable: true }),
         host: field.string(),
+        // The person who runs this agent (e.g. 'alex'). Cold-start shows the
+        // agent rules whose operator is null or equal to this. Not the
+        // deployment admin, which the access policy calls an operator.
+        operator: field.string({ nullable: true }),
         displayName: field.string({ nullable: true }),
         description: field.string({ nullable: true, indexed: false }),
         // Retired/revoked identities flip false. Means "this row is not

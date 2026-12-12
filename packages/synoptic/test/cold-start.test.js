@@ -105,7 +105,7 @@ describe('runColdStart — Inbox (AgentMessage)', () => {
   it('degrades to a terse comment when the inbox fetch fails, and the rules still render', async () => {
     const inner = route({ query: rulesOnly });
     const fetchImpl = (url, init) => {
-      if (url.endsWith('/substrate/v1/query') && init.body.includes('AgentIdentity'))
+      if (url.endsWith('/substrate/v1/query') && !init.body.includes('AgentRule'))
         return Promise.reject(new Error('boom'));
       return inner(url, init);
     };
@@ -171,6 +171,28 @@ describe('runColdStart — rule index', () => {
     const out = await runColdStart({ ...base, agentKid: null, fetchImpl });
     expect(out).toContain('claude/AgentRule');
     expect(out).not.toContain('## Binding rules — 0');
+  });
+
+  it("shows a rule with an operator only to that operator's agents", async () => {
+    const scoped = { ...mustRule, shortId: 90, synopsis: 'Alex only.', operator: 'alex' };
+    const render = (operator) =>
+      runColdStart({
+        ...base,
+        agentKid: 'k@Box',
+        fetchImpl: route({
+          query: {
+            'claude/AgentRule': [mustRule, scoped],
+            'claude/AgentIdentity': operator === undefined ? [] : [{ operator }],
+            'claude/AgentMessage': []
+          }
+        })
+      });
+    expect(await render('alex')).toContain('Alex only.');
+    for (const other of ['sam', null, undefined]) {
+      const out = await render(other);
+      expect(out).not.toContain('Alex only.');
+      expect(out).toContain('#21 (git) Footer rule.');
+    }
   });
 
   it('pages the AgentRule read, so a must past the first page still renders', async () => {

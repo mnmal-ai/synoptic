@@ -82,6 +82,16 @@
         "required": false,
         "type": "boolean"
       },
+      "operator": {
+        "kind": "scalar",
+        "nullable": true,
+        "hasDefault": false,
+        "readonly": false,
+        "serverSet": false,
+        "indexed": false,
+        "required": false,
+        "type": "string"
+      },
       "project": {
         "kind": "scalar",
         "nullable": true,
@@ -369,6 +379,16 @@
         "indexed": true,
         "required": false,
         "target": "Concept"
+      },
+      "operator": {
+        "kind": "scalar",
+        "nullable": true,
+        "hasDefault": false,
+        "readonly": false,
+        "serverSet": false,
+        "indexed": true,
+        "required": false,
+        "type": "string"
       },
       "pinned": {
         "kind": "scalar",
