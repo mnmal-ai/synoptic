@@ -9544,7 +9544,7 @@ function cortext(pi, env = process.env) {
 	const tasks = /* @__PURE__ */ new Map();
 	const history = /* @__PURE__ */ new Map();
 	const compactOn = env.SYNOPTIC_OMP_COMPACT === "on";
-	let push = {
+	const idle = {
 		turnStarted() {},
 		toolStarted() {},
 		toolFinished() {},
@@ -9552,16 +9552,21 @@ function cortext(pi, env = process.env) {
 		setInterrupt() {},
 		stop() {}
 	};
-	try {
-		const send = pi.sendMessage?.bind(pi);
-		if (send) push = startInboxPush(send, access(env));
-	} catch {}
+	let push = idle;
+	const startPush = () => {
+		if (push !== idle) return;
+		try {
+			const send = pi.sendMessage?.bind(pi);
+			if (send) push = startInboxPush(send, access(env));
+		} catch {}
+	};
 	pi.on("agent_start", () => push.turnStarted());
 	pi.on("agent_end", () => push.turnEnded());
 	pi.on("tool_execution_start", () => push.toolStarted());
 	pi.on("tool_execution_end", () => push.toolFinished());
 	pi.on("session_shutdown", async (_event, ctx) => {
 		push.stop();
+		push = idle;
 		try {
 			const id = ctx.sessionManager.getSessionId();
 			const task = tasks.get(id);
@@ -9578,6 +9583,7 @@ function cortext(pi, env = process.env) {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
+			startPush();
 			push.setInterrupt(() => ctx.abort());
 			if (event.reason !== "prompt") return void 0;
 			const id = ctx.sessionManager.getSessionId();

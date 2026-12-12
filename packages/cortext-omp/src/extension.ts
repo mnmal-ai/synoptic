@@ -231,7 +231,7 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   // Off by default: the checkpoint feature is opt-in via SYNOPTIC_OMP_COMPACT=on.
   const compactOn = env.SYNOPTIC_OMP_COMPACT === 'on';
 
-  let push: InboxPush = {
+  const idle: InboxPush = {
     turnStarted() {},
     toolStarted() {},
     toolFinished() {},
@@ -239,18 +239,25 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
     setInterrupt() {},
     stop() {}
   };
-  try {
-    const send = pi.sendMessage?.bind(pi);
-    if (send) push = startInboxPush(send, access(env));
-  } catch {
-    // No push: the prompt summary and the stop check still surface mail.
-  }
+  let push = idle;
+  // Started at the first turn, not at load: the watcher holds a stream open, and
+  // an omp command that opens no session never fires session_shutdown to close it.
+  const startPush = (): void => {
+    if (push !== idle) return;
+    try {
+      const send = pi.sendMessage?.bind(pi);
+      if (send) push = startInboxPush(send, access(env));
+    } catch {
+      // No push: the prompt summary and the stop check still surface mail.
+    }
+  };
   pi.on('agent_start', () => push.turnStarted());
   pi.on('agent_end', () => push.turnEnded());
   pi.on('tool_execution_start', () => push.toolStarted());
   pi.on('tool_execution_end', () => push.toolFinished());
   pi.on('session_shutdown', async (_event, ctx) => {
     push.stop();
+    push = idle;
     try {
       const id = ctx.sessionManager.getSessionId();
       const task = tasks.get(id);
@@ -278,6 +285,7 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {
+      startPush();
       // Hand the interrupt to the push bridge so urgent mail can cut the turn.
       push.setInterrupt(() => ctx.abort());
       // A revived subagent's result is discarded.
