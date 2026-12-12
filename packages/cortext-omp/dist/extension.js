@@ -9309,6 +9309,8 @@ function startInboxPush(send, access, deps = {
 		stop() {}
 	};
 	const ns = env.SUBSTRATE_NAMESPACE ?? "cortext";
+	const instance = access.instance ?? null;
+	const claim = deps.claim ?? claimMessage;
 	const wakes = createBudget({
 		perHour: 6,
 		perThread: 2
@@ -9328,7 +9330,10 @@ function startInboxPush(send, access, deps = {
 	let disposed = false;
 	const acted = /* @__PURE__ */ new Set();
 	const pending = /* @__PURE__ */ new Map();
-	const row = (m) => renderPushRow(m, ns);
+	const row = (m) => renderPushRow(m, ns, {
+		instance,
+		nowMs: deps.now()
+	});
 	/** Interrupt the running turn, then queue the mail to resume it. */
 	const preempt = (m) => {
 		pending.delete(m.id);
@@ -9382,14 +9387,37 @@ function startInboxPush(send, access, deps = {
 			}
 		}
 		const triggerTurn = knobs.wake && wakes.take(m, deps.now());
-		try {
-			send({
-				customType: INBOX_CUSTOM_TYPE,
-				content: row(m),
-				display: true
-			}, { triggerTurn });
-			markDelivered();
-		} catch {}
+		const deliver = (shown) => {
+			try {
+				send({
+					customType: INBOX_CUSTOM_TYPE,
+					content: row(shown),
+					display: true
+				}, { triggerTurn });
+				markDelivered();
+			} catch {
+				delivered.delete(m.id);
+			}
+		};
+		if (instance === null || !(busy || triggerTurn)) {
+			deliver(m);
+			return;
+		}
+		markDelivered();
+		claim({
+			env,
+			fetchImpl,
+			id: m.id,
+			instance
+		}).then(({ outcome }) => {
+			if (signal.aborted || disposed) return;
+			if (outcome === "taken" || outcome === "done") return;
+			deliver(outcome === "won" ? {
+				...m,
+				claimedBy: instance,
+				claimedAt: new Date(deps.now()).toISOString()
+			} : m);
+		});
 	};
 	const since = new Date(deps.now()).toISOString();
 	let crashes = 0;
@@ -9553,11 +9581,14 @@ function cortext(pi, env = process.env) {
 		stop() {}
 	};
 	let push = idle;
-	const startPush = () => {
+	const startPush = (sessionId) => {
 		if (push !== idle) return;
 		try {
 			const send = pi.sendMessage?.bind(pi);
-			if (send) push = startInboxPush(send, access(env));
+			if (send) push = startInboxPush(send, {
+				...access(env),
+				instance: sessionInstance(sessionId)
+			});
 		} catch {}
 	};
 	pi.on("agent_start", () => push.turnStarted());
@@ -9583,7 +9614,7 @@ function cortext(pi, env = process.env) {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
-			startPush();
+			startPush(ctx.sessionManager.getSessionId());
 			push.setInterrupt(() => ctx.abort());
 			if (event.reason !== "prompt") return void 0;
 			const id = ctx.sessionManager.getSessionId();

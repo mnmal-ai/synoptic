@@ -8842,7 +8842,23 @@ function createInboxBridge(deps) {
 	let heldSeen = false;
 	let disposed = false;
 	const resumed = /* @__PURE__ */ new Set();
-	const row = (m) => renderPushRow(m, deps.ns);
+	const row = (m, sessionID) => renderPushRow(m, deps.ns, {
+		instance: sessionInstance(sessionID),
+		nowMs: deps.now()
+	});
+	/** The message as this session should see it once claimed for it, or null
+	*  when another session has it or it is closed. Own and urgent mail is not claimed. */
+	async function claimFor(sessionID, m) {
+		const instance = sessionInstance(sessionID);
+		if (deps.claim === void 0 || instance === null || m.fromSelf || m.urgent) return m;
+		const { outcome } = await deps.claim(m.id, instance);
+		if (outcome === "taken" || outcome === "done") return null;
+		return outcome === "won" ? {
+			...m,
+			claimedBy: instance,
+			claimedAt: new Date(deps.now()).toISOString()
+		} : m;
+	}
 	const send = async (input) => {
 		try {
 			await deps.synthetic({
@@ -8862,9 +8878,10 @@ function createInboxBridge(deps) {
 	};
 	async function steerInto(sessionID, s, m) {
 		if (s.delivered.includes(m.id)) return true;
-		if (!await send({
+		const shown = await claimFor(sessionID, m);
+		if (shown !== null && !await send({
 			sessionID,
-			text: row(m),
+			text: row(shown, sessionID),
 			delivery: "steer"
 		})) return false;
 		s.delivered = [...s.delivered, m.id].slice(-500);
@@ -8897,7 +8914,7 @@ function createInboxBridge(deps) {
 			interrupted = true;
 		} catch {}
 		const notice = opencodeUrgentNotice(m, interrupted);
-		const text = s.delivered.includes(m.id) ? notice : `${row(m)}\n\n${notice}`;
+		const text = s.delivered.includes(m.id) ? notice : `${row(m, target)}\n\n${notice}`;
 		if (await send({
 			sessionID: target,
 			text,
@@ -8945,9 +8962,10 @@ function createInboxBridge(deps) {
 		for (const s of sessions.values()) if (s.busy) return;
 		if (t.delivered.includes(m.id) || !wakes.take(m, deps.now())) return;
 		act();
-		if (await send({
+		const shown = await claimFor(target, m);
+		if (shown === null || await send({
 			sessionID: target,
-			text: row(m),
+			text: row(shown, target),
 			delivery: "queue",
 			resume: true
 		})) t.delivered = [...t.delivered, m.id].slice(-500);
@@ -9443,7 +9461,12 @@ async function setup(ctx) {
 				after: (ms, fn) => {
 					const t = setTimeout(fn, ms);
 					return () => clearTimeout(t);
-				}
+				},
+				claim: (id, instance) => claimMessage({
+					...access,
+					id,
+					instance
+				})
 			}),
 			access,
 			enabled: knobs.push

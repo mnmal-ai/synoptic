@@ -36,6 +36,7 @@ import { runColdStart, truncateToBudget } from '../../synoptic/src/cold-start.js
 import { readOrNull } from '../../synoptic/src/fs-safe.js';
 import { inboxStopNudge, promptHookContext } from '../../synoptic/src/inbox-hooks.js';
 import { projectSlug, sessionRoot } from '../../synoptic/src/scope.js';
+import { sessionInstance } from '../../synoptic/src/session.js';
 import { parseMaxBytes, SESSION_START_BUDGET_MS } from '../../synoptic/src/session-start.js';
 import {
   buildCheckpoint,
@@ -242,11 +243,12 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   let push = idle;
   // Started at the first turn, not at load: the watcher holds a stream open, and
   // an omp command that opens no session never fires session_shutdown to close it.
-  const startPush = (): void => {
+  const startPush = (sessionId: string): void => {
     if (push !== idle) return;
     try {
       const send = pi.sendMessage?.bind(pi);
-      if (send) push = startInboxPush(send, access(env));
+      if (send)
+        push = startInboxPush(send, { ...access(env), instance: sessionInstance(sessionId) });
     } catch {
       // No push: the prompt summary and the stop check still surface mail.
     }
@@ -285,7 +287,7 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {
-      startPush();
+      startPush(ctx.sessionManager.getSessionId());
       // Hand the interrupt to the push bridge so urgent mail can cut the turn.
       push.setInterrupt(() => ctx.abort());
       // A revived subagent's result is discarded.

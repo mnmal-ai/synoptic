@@ -23,7 +23,11 @@ function msg(id: string, extra: Record<string, unknown> = {}) {
 }
 
 /** Runs startInboxPush against a fake watcher; returns its emit and what OMP was sent. */
-function harness(env: Record<string, string>) {
+function harness(
+  env: Record<string, string>,
+  session: { instance?: string; outcome?: 'won' | 'taken' | 'done' | 'unknown' } = {}
+) {
+  const claimed: string[] = [];
   const sent: Array<{ content: string; triggerTurn: boolean | undefined; customType: string }> = [];
   const send: SendMessage = (m, o) =>
     sent.push({ content: m.content, triggerTurn: o?.triggerTurn, customType: m.customType });
@@ -33,8 +37,12 @@ function harness(env: Record<string, string>) {
   const timers: Array<{ ms: number; fn: () => void }> = [];
   const push = startInboxPush(
     send,
-    { env, fetchImpl: fetch },
+    { env, fetchImpl: fetch, instance: session.instance ?? null },
     {
+      claim: (async ({ id }: { id: string }) => {
+        claimed.push(id);
+        return { outcome: session.outcome ?? 'unknown' };
+      }) as never,
       runWatcher: ((opts: { emit: (ev: unknown) => void }) => {
         started += 1;
         emit = opts.emit;
@@ -54,6 +62,7 @@ function harness(env: Record<string, string>) {
   const flush = () => new Promise((r) => setTimeout(r, 0));
   return {
     sent,
+    claimed,
     push,
     flush,
     emit: (ev: unknown) => emit?.(ev),
@@ -97,6 +106,59 @@ describe('OMP inbox push', () => {
     h.emit(msg('r1', { inReplyTo: 't1' }));
     h.emit(msg('r2', { inReplyTo: 't1' }));
     expect(h.sent.map((s) => s.triggerTurn)).toEqual([true, true, false]);
+  });
+
+  it('claims mail for the session when a turn is running, and shows the claim', async () => {
+    const h = harness(ENV, { instance: 'session:abc12345', outcome: 'won' });
+    await h.flush();
+    h.push.turnStarted();
+    h.emit(msg('m1'));
+    h.emit(msg('m1'));
+    await h.flush();
+    expect(h.claimed).toEqual(['m1']);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.content).toContain('Claimed for this session (session:abc12345) until');
+  });
+
+  it('shows nothing when another session holds the claim or the mail is closed', async () => {
+    for (const outcome of ['taken', 'done'] as const) {
+      const h = harness(ENV, { instance: 'session:abc12345', outcome });
+      await h.flush();
+      h.push.turnStarted();
+      h.emit(msg('m1'));
+      await h.flush();
+      expect(h.claimed).toEqual(['m1']);
+      expect(h.sent).toHaveLength(0);
+    }
+  });
+
+  it('shows the mail unclaimed when the claim could not be made', async () => {
+    const h = harness(ENV, { instance: 'session:abc12345', outcome: 'unknown' });
+    await h.flush();
+    h.push.turnStarted();
+    h.emit(msg('m1'));
+    await h.flush();
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.content).toContain('instance: "session:abc12345"');
+    expect(h.sent[0]?.content).not.toContain('Claimed for this session');
+  });
+
+  it('claims nothing for an idle session that will not wake, and claims for a wake', async () => {
+    const idle = harness(ENV, { instance: 'session:abc12345', outcome: 'won' });
+    await idle.flush();
+    idle.emit(msg('m1'));
+    await idle.flush();
+    expect(idle.claimed).toEqual([]);
+    expect(idle.sent).toHaveLength(1);
+    const waking = harness(
+      { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' },
+      { instance: 'session:abc12345', outcome: 'won' }
+    );
+    await waking.flush();
+    waking.emit(msg('m2'));
+    await waking.flush();
+    expect(waking.claimed).toEqual(['m2']);
+    expect(waking.sent[0]?.triggerTurn).toBe(true);
   });
 
   it('does not send held mail, with wake on or off', async () => {

@@ -6,11 +6,14 @@
 //   prompted session (3 per hour, 20 s grace for a tool in flight);
 // - with SYNOPTIC_INBOX_WAKE=on and nothing busy, wake that session
 //   (6 per hour, 2 per thread).
+// Mail steered into a turn or starting one is claimed for that session first,
+// so of several sessions on one key only one is handed it.
 // Own mail never wakes or preempts, and held mail (another server's, not
 // allowlisted) is not pushed. Every host call is injected, so the policy is
 // tested with fakes; nothing here throws into OpenCode.
 
 import { createBudget, renderPushRow, urgentNotice } from '../../synoptic/src/inbox-push.js';
+import { sessionInstance } from '../../synoptic/src/session.js';
 
 /** Marks the bridge's own synthetic messages, so the prompt hook skips them. */
 export const PUSH_METADATA = { cortextInbox: 'push' } as const;
@@ -31,6 +34,8 @@ export type PushMessage = {
   from: string;
   external: { domain: string; relayKid: string } | null;
   instance: string | null;
+  claimedBy?: string | null;
+  claimedAt?: string | null;
   createdAt: string;
   fromSelf: boolean;
   urgent: boolean;
@@ -60,6 +65,8 @@ export type BridgeDeps = {
   interrupt: (input: { sessionID: string }) => Promise<unknown>;
   now: () => number;
   after: (ms: number, fn: () => void) => () => void;
+  /** Claims a message for a session stamp. Absent: nothing is claimed on delivery. */
+  claim?: (id: string, instance: string) => Promise<{ outcome: string }>;
 };
 
 export type InboxBridge = {
@@ -126,7 +133,19 @@ export function createInboxBridge(deps: BridgeDeps): InboxBridge {
   let disposed = false;
   const resumed = new Set<string>();
 
-  const row = (m: PushMessage) => renderPushRow(m, deps.ns);
+  const row = (m: PushMessage, sessionID: string) =>
+    renderPushRow(m, deps.ns, { instance: sessionInstance(sessionID), nowMs: deps.now() });
+  /** The message as this session should see it once claimed for it, or null
+   *  when another session has it or it is closed. Own and urgent mail is not claimed. */
+  async function claimFor(sessionID: string, m: PushMessage): Promise<PushMessage | null> {
+    const instance = sessionInstance(sessionID);
+    if (deps.claim === undefined || instance === null || m.fromSelf || m.urgent) return m;
+    const { outcome } = await deps.claim(m.id, instance);
+    if (outcome === 'taken' || outcome === 'done') return null;
+    return outcome === 'won'
+      ? { ...m, claimedBy: instance, claimedAt: new Date(deps.now()).toISOString() }
+      : m;
+  }
   const send = async (input: Omit<SyntheticInput, 'description' | 'metadata'>) => {
     try {
       await deps.synthetic({ ...input, description: DESCRIPTION, metadata: PUSH_METADATA });
@@ -146,7 +165,12 @@ export function createInboxBridge(deps: BridgeDeps): InboxBridge {
 
   async function steerInto(sessionID: string, s: SessionState, m: PushMessage): Promise<boolean> {
     if (s.delivered.includes(m.id)) return true;
-    if (!(await send({ sessionID, text: row(m), delivery: 'steer' }))) return false;
+    const shown = await claimFor(sessionID, m);
+    if (
+      shown !== null &&
+      !(await send({ sessionID, text: row(shown, sessionID), delivery: 'steer' }))
+    )
+      return false;
     s.delivered = [...s.delivered, m.id].slice(-DELIVERED_CAP);
     return true;
   }
@@ -186,7 +210,7 @@ export function createInboxBridge(deps: BridgeDeps): InboxBridge {
       }
     }
     const notice = opencodeUrgentNotice(m, interrupted);
-    const text = s.delivered.includes(m.id) ? notice : `${row(m)}\n\n${notice}`;
+    const text = s.delivered.includes(m.id) ? notice : `${row(m, target)}\n\n${notice}`;
     if (await send({ sessionID: target, text, delivery: 'queue', resume: true })) {
       s.delivered = [...s.delivered, m.id].slice(-DELIVERED_CAP);
     }
@@ -232,7 +256,11 @@ export function createInboxBridge(deps: BridgeDeps): InboxBridge {
     for (const s of sessions.values()) if (s.busy) return;
     if (t.delivered.includes(m.id) || !wakes.take(m, deps.now())) return;
     act();
-    if (await send({ sessionID: target, text: row(m), delivery: 'queue', resume: true })) {
+    const shown = await claimFor(target, m);
+    if (
+      shown === null ||
+      (await send({ sessionID: target, text: row(shown, target), delivery: 'queue', resume: true }))
+    ) {
       t.delivered = [...t.delivered, m.id].slice(-DELIVERED_CAP);
     }
   }
