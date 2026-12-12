@@ -6737,16 +6737,19 @@ function createCortext(namespace = "cortext") {
 	const CONVENTIONS = [
 		"## Conventions",
 		"",
-		`- **Qualified frame keys**: every key is \`<namespace>/<Type>\` — e.g. \`${ns}/Todo\`, \`${ns}/createTodo\`.`,
-		"- **Filters live in `where`**: `eq`, `neq`, `gt|gte|lt|lte`, `between`, `in|nin`, `contains`, `startsWith|endsWith`.",
-		"  Indexed handle fields (name/title/topic/synopsis/description) filter freely; long-form fields",
-		"  (body/summary/notes/rationale) are unindexed — prefer `recall` for prose. `eq: null` never matches.",
-		"- **Server-managed metadata**: `createdAt`/`updatedAt`/`createdBy`/`updatedBy` are server-filled —",
-		"  never send them on write (rejected); read via the `_metadata` projection.",
-		"- **Batched mutations**: an array under one op-key is one atomic transaction; never put the array inside `params`.",
-		"- **Write context as it happens**: Decision when one is made; Todo when a gap surfaces (close with",
-		"  `archived: true`); SessionLog at every stable milestone (with a retrieval-tuned `synopsis`).",
-		"  Per-project rows carry `project` = repo basename; cross-cutting rows use `project: null`."
+		"- **`act` first**: it reads and writes the context store, one sketch per step; steps split by `;` commit together or not at all.",
+		"  `create Todo title=\"…\" project=<repo>`, `close Todo #12`, `log SessionLog summary=\"…\" synopsis=\"…\" closes=#12`,",
+		"  `find Todo status=open project=<repo> fields=title`. `? Todo` lists a type's actions and fields; a refused sketch names the nearest valid one.",
+		"- **`recall`** searches by meaning; it needs `namespace`, `query` and `type`.",
+		`- **\`query\` and \`mutate\`** are for what \`act\` cannot express. Their keys are qualified, \`${ns}/Todo\` and \`${ns}/createTodo\`,`,
+		"  with filters in `params.where`. Read `errors` before `data`: a refused frame is absent from `data`, not empty.",
+		"- **Server-managed metadata**: never send `createdAt`, `updatedAt`, `createdBy` or `updatedBy`; read them through `_metadata`.",
+		"- **Record as you go**: a Decision when one is made, a Todo when a gap surfaces, a SessionLog with a `synopsis` at each milestone.",
+		"  `project` is the repo basename, or null for cross-cutting rows.",
+		"- **Mail**: `find AgentMessage recipient=kid:@me status=unread archived=false fields=subject`,",
+		"  `send AgentMessage to=peer@host subject=\"…\" body=\"…\"`, `ack AgentMessage #12` when done.",
+		"  Before an action others can see, `claim AgentMessage #12 instance=session:<yours>`; refused `already_claimed` means another session has it.",
+		"- The `substrate-reference` skill, where your harness has it, holds the detail: open it when the server refuses a call you expected to work."
 	].join("\n");
 	return defineCapability({
 		name: "cortext",

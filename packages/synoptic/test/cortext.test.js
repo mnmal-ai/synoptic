@@ -11,6 +11,7 @@ describe('cortext capability', () => {
   it('carries the interaction conventions', () => {
     expect(cortext.conventions).toMatch(/qualified/i);
     expect(cortext.conventions).toMatch(/_metadata/);
+    expect(cortext.conventions).toMatch(/`act` first/);
   });
 
   it('produces a project-scoped cold-start self-query', () => {
