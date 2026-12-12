@@ -24,15 +24,21 @@ describe('substrateAccessLine', () => {
     expect(line).toContain('use act first');
   });
 
-  it('does not mention act when the session lacks it, or the list is not names', () => {
-    for (const names of [
-      [],
-      ['mcp__substrate_query', 'mcp__other_act', 'react'],
-      [{ name: 'x' }]
-    ]) {
-      const line = substrateAccessLine(names);
-      expect(line).toContain('(query, mutate, recall, schema, run)');
-      expect(line).not.toContain('act first');
+  it('does not mention act when the session lacks it', () => {
+    const line = substrateAccessLine(['mcp__substrate_query', 'mcp__other_act', 'react']);
+    expect(line).toContain('(query, mutate, recall, schema, run)');
+    expect(line).not.toContain('act first');
+  });
+
+  it('limits the SDK rule to reaching the context store', () => {
+    const line = substrateAccessLine(['mcp__substrate_query']);
+    expect(line).toContain('read and write the context store only through');
+    expect(line).toContain('To reach the context store, never import the Substrate SDK');
+  });
+
+  it('is empty when the session has no substrate tool, or the list is not names', () => {
+    for (const names of [[], ['read', 'mcp__other_act', 'react'], [{ name: 'x' }]]) {
+      expect(substrateAccessLine(names)).toBe('');
     }
   });
 });
