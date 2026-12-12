@@ -404,7 +404,10 @@ function mcpInvocation(config) {
 		command: mcp.command,
 		args: mcp.args,
 		cwd: config.cwd,
-		env
+		env: {
+			SUBSTRATE_MCP_TOOLS: "core,act",
+			...env
+		}
 	};
 }
 

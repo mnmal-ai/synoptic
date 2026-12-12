@@ -116,5 +116,11 @@ export function mcpInvocation(config) {
       'Set mcp.command to an absolute installed executable and mcp.args to its arguments'
     );
   }
-  return { command: mcp.command, args: mcp.args, cwd: config.cwd, env };
+  // `act` is on unless the launching environment names its own tool set.
+  return {
+    command: mcp.command,
+    args: mcp.args,
+    cwd: config.cwd,
+    env: { SUBSTRATE_MCP_TOOLS: 'core,act', ...env }
+  };
 }
