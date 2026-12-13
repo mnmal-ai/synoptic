@@ -9721,9 +9721,11 @@ function cortext(pi, env = process.env, harness = "omp") {
 /** The session entry the unread-mail check appends. */
 const NUDGE_CUSTOM_TYPE = "cortext-inbox-check";
 function cortextPi(pi, env = process.env) {
+	const continued = /* @__PURE__ */ new Set();
 	const on = (event, handler) => {
 		if (event === "before_agent_start") {
 			pi.on(event, (async (e, ctx) => {
+				if (e.messageType === "user") continued.delete(ctx.sessionManager.getSessionId());
 				const out = await handler({
 					reason: "prompt",
 					prompt: e.prompt,
@@ -9741,8 +9743,10 @@ function cortextPi(pi, env = process.env) {
 		}
 		if (event === "session_stop") {
 			pi.on("agent_before_settle", (async (e, ctx) => {
-				const out = await handler({ stop_hook_active: false }, ctx);
+				const id = ctx.sessionManager.getSessionId();
+				const out = await handler({ stop_hook_active: continued.has(id) }, ctx);
 				if (out === void 0) return void 0;
+				continued.add(id);
 				return {
 					entries: [...e.entries, {
 						type: "custom_message",
