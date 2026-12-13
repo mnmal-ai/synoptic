@@ -33,7 +33,8 @@ describe('one tag across the release set', () => {
       'cortext-plugin',
       'cortext-opencode',
       'cortext-codex',
-      'cortext-omp'
+      'cortext-omp',
+      'cortext-pi'
     ].map((p) => [p, pkg(p)])
   );
 

@@ -184,7 +184,8 @@ async function renderColdStart(
   env: NodeJS.ProcessEnv,
   cwd: string,
   sessionId: string,
-  tools: readonly unknown[]
+  tools: readonly unknown[],
+  harness: string
 ): Promise<string> {
   const { auth, fetchImpl } = access(env);
   // The repo root, not the directory OMP started in: project scope lives there.
@@ -205,7 +206,7 @@ async function renderColdStart(
     cacheDir: null,
     sessionId,
     pluginVersion: OWN_VERSION,
-    harness: 'omp',
+    harness,
     tasks: true,
     hostReport: env.SYNOPTIC_HOST_REPORT !== 'off',
     env,
@@ -218,7 +219,15 @@ async function renderColdStart(
   );
 }
 
-export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env): void {
+/**
+ * Registers the skin's handlers on `pi`. `harness` is the name recorded in
+ * HostInstall and the middle of the checkpoint switch, `SYNOPTIC_<HARNESS>_COMPACT`.
+ */
+export default function cortext(
+  pi: OmpApi,
+  env: NodeJS.ProcessEnv = process.env,
+  harness = 'omp'
+): void {
   // A promise per session, so overlapping preparations share one render.
   const renders = new Map<string, Promise<string>>();
   const nudged = new Map<string, Set<string>>();
@@ -230,7 +239,7 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
   // Every step compacted so far, per session, so each pointer carries them all.
   const history = new Map<string, Step[]>();
   // Off by default: the checkpoint feature is opt-in via SYNOPTIC_OMP_COMPACT=on.
-  const compactOn = env.SYNOPTIC_OMP_COMPACT === 'on';
+  const compactOn = env[`SYNOPTIC_${harness.toUpperCase()}_COMPACT`] === 'on';
 
   const idle: InboxPush = {
     turnStarted() {},
@@ -297,7 +306,7 @@ export default function cortext(pi: OmpApi, env: NodeJS.ProcessEnv = process.env
       const later = doc !== undefined;
       if (doc === undefined) {
         doc = bounded(
-          () => renderColdStart(env, ctx.cwd, id, toolNames(pi)),
+          () => renderColdStart(env, ctx.cwd, id, toolNames(pi), harness),
           SESSION_START_BUDGET_MS,
           offlineNote(env)
         );

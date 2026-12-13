@@ -9557,7 +9557,7 @@ function access(env) {
 		fetchImpl: makeSignedFetch(auth.getAuthHeader)
 	};
 }
-async function renderColdStart(env, cwd, sessionId, tools) {
+async function renderColdStart(env, cwd, sessionId, tools, harness) {
 	const { auth, fetchImpl } = access(env);
 	const root = sessionRoot(cwd);
 	const doc = await runColdStart({
@@ -9574,7 +9574,7 @@ async function renderColdStart(env, cwd, sessionId, tools) {
 		cacheDir: null,
 		sessionId,
 		pluginVersion: OWN_VERSION,
-		harness: "omp",
+		harness,
 		tasks: true,
 		hostReport: env.SYNOPTIC_HOST_REPORT !== "off",
 		env,
@@ -9582,13 +9582,17 @@ async function renderColdStart(env, cwd, sessionId, tools) {
 	});
 	return truncateToBudget((auth.warning ?? "") + substrateAccessLine(tools) + doc, parseMaxBytes(env.SYNOPTIC_COLD_START_MAX_BYTES));
 }
-function cortext(pi, env = process.env) {
+/**
+* Registers the skin's handlers on `pi`. `harness` is the name recorded in
+* HostInstall and the middle of the checkpoint switch, `SYNOPTIC_<HARNESS>_COMPACT`.
+*/
+function cortext(pi, env = process.env, harness = "omp") {
 	const renders = /* @__PURE__ */ new Map();
 	const nudged = /* @__PURE__ */ new Map();
 	const recalled = /* @__PURE__ */ new Map();
 	const tasks = /* @__PURE__ */ new Map();
 	const history = /* @__PURE__ */ new Map();
-	const compactOn = env.SYNOPTIC_OMP_COMPACT === "on";
+	const compactOn = env[`SYNOPTIC_${harness.toUpperCase()}_COMPACT`] === "on";
 	const idle = {
 		turnStarted() {},
 		toolStarted() {},
@@ -9638,7 +9642,7 @@ function cortext(pi, env = process.env) {
 			let doc = renders.get(id);
 			const later = doc !== void 0;
 			if (doc === void 0) {
-				doc = bounded(() => renderColdStart(env, ctx.cwd, id, toolNames(pi)), SESSION_START_BUDGET_MS, offlineNote(env));
+				doc = bounded(() => renderColdStart(env, ctx.cwd, id, toolNames(pi), harness), SESSION_START_BUDGET_MS, offlineNote(env));
 				renders.set(id, doc);
 			}
 			const parts = [await doc];
