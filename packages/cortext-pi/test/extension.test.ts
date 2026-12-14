@@ -42,6 +42,29 @@ describe('cortext Pi extension', () => {
     }
   });
 
+  it('waits on the first prompt for the substrate tools, then names them', async () => {
+    const handlers = new Map<string, Fn>();
+    let calls = 0;
+    const pi = {
+      on: (name: string, h: unknown) => handlers.set(name, h as Fn),
+      // As in Pi: no MCP tool yet when the first prompt's hook starts.
+      getActiveTools: () => (++calls > 3 ? ['read', 'mcp__substrate__act'] : ['read'])
+    } as PiApi;
+    // Nothing listens on port 9, so the store read fails at once.
+    cortextPi(pi, { SUBSTRATE_URL: 'http://127.0.0.1:9', SYNOPTIC_HOST_REPORT: 'off' });
+    const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 's1' }, abort() {} };
+    const event = {
+      messageType: 'user',
+      prompt: 'hello there',
+      systemPrompt: 'BASE',
+      systemPromptOptions: { sections: {} as Record<string, string> }
+    };
+    await (handlers.get('before_agent_start') as Fn)(event, ctx);
+    expect(calls).toBeGreaterThan(3);
+    expect(event.systemPromptOptions.sections.cortext).toContain('Substrate access');
+    expect(event.systemPromptOptions.sections.cortext).toContain('use act first');
+  });
+
   it('leaves the settle boundary alone when no mail is waiting', async () => {
     expect(await load({}).fire('agent_before_settle', { entries: [] })).toBeUndefined();
   });

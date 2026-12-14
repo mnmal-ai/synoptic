@@ -11,7 +11,9 @@
 // - OMP's `session_stop` is Pi's `agent_before_settle`: the unread-mail check
 //   appends a message and asks for one continuation, at most once per user
 //   prompt.
-// Every other event has the same name and shape in both.
+// Every other event has the same name and shape in both. A session's first
+// prompt also waits briefly for the substrate MCP tools, which Pi connects in
+// the background, so the cold-start can name them.
 
 import cortext, { type OmpApi, type OmpContext } from '../../cortext-omp/src/extension.js';
 
@@ -25,6 +27,11 @@ type BeforeAgentStart = {
   systemPromptOptions: { sections?: Record<string, string> };
 };
 type BeforeSettle = { entries: unknown[] };
+
+/** How long a session's first prompt waits for the substrate MCP tools. Pi
+ *  itself holds the first prompt up to 10 s for a directly exposed server. */
+const TOOLS_WAIT_MS = 3000;
+const TOOLS_POLL_MS = 100;
 type Handler = (event: never, ctx: OmpContext) => unknown;
 
 /** The slice of Pi's ExtensionAPI this skin uses, typed locally so the build
@@ -39,10 +46,23 @@ export default function cortextPi(pi: PiApi, env: NodeJS.ProcessEnv = process.en
   // Sessions the mail check has continued since their last user prompt. It
   // continues a session once per prompt, so mail cannot keep a turn running.
   const continued = new Set<string>();
+  // Sessions whose first prompt has had its wait for the substrate tools.
+  const waited = new Set<string>();
+  // Pi connects MCP servers in the background and runs before_agent_start
+  // before they are up, so the first prompt would render a cold-start that
+  // names no substrate tool. Skipped where no Substrate is configured.
+  const toolsReady = async (id: string): Promise<void> => {
+    if (waited.has(id) || !env.SUBSTRATE_URL || !pi.getActiveTools) return;
+    waited.add(id);
+    const until = Date.now() + TOOLS_WAIT_MS;
+    while (Date.now() < until && !pi.getActiveTools().some((n) => /substrate/.test(n)))
+      await new Promise((r) => setTimeout(r, TOOLS_POLL_MS));
+  };
   const on = (event: string, handler: (event: never, ctx: OmpContext) => Promise<unknown>) => {
     if (event === 'before_agent_start') {
       pi.on(event, (async (e: BeforeAgentStart, ctx: OmpContext) => {
         if (e.messageType === 'user') continued.delete(ctx.sessionManager.getSessionId());
+        await toolsReady(ctx.sessionManager.getSessionId());
         // A run started by pushed mail has no prompt, and still needs the sections.
         const out = (await handler(
           { reason: 'prompt', prompt: e.prompt, systemPrompt: [] } as never,

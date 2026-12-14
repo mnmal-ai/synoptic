@@ -9702,7 +9702,7 @@ function cortext(pi, env = process.env, harness = "omp") {
 				namespace,
 				project: projectSlug(sessionRoot(ctx.cwd), env) ?? null,
 				fetchImpl: access(env).fetchImpl
-			}, tasks.get(id) ?? null, cp, `OMP session ${id.slice(0, 8)}`), SAVE_TIMEOUT_MS, null);
+			}, tasks.get(id) ?? null, cp, `${harness.toUpperCase()} session ${id.slice(0, 8)}`), SAVE_TIMEOUT_MS, null);
 			if (saved === null) return void 0;
 			tasks.set(id, saved.task);
 			return { compaction: {
@@ -9720,12 +9720,24 @@ function cortext(pi, env = process.env, harness = "omp") {
 //#region src/extension.ts
 /** The session entry the unread-mail check appends. */
 const NUDGE_CUSTOM_TYPE = "cortext-inbox-check";
+/** How long a session's first prompt waits for the substrate MCP tools. Pi
+*  itself holds the first prompt up to 10 s for a directly exposed server. */
+const TOOLS_WAIT_MS = 3e3;
+const TOOLS_POLL_MS = 100;
 function cortextPi(pi, env = process.env) {
 	const continued = /* @__PURE__ */ new Set();
+	const waited = /* @__PURE__ */ new Set();
+	const toolsReady = async (id) => {
+		if (waited.has(id) || !env.SUBSTRATE_URL || !pi.getActiveTools) return;
+		waited.add(id);
+		const until = Date.now() + TOOLS_WAIT_MS;
+		while (Date.now() < until && !pi.getActiveTools().some((n) => /substrate/.test(n))) await new Promise((r) => setTimeout(r, TOOLS_POLL_MS));
+	};
 	const on = (event, handler) => {
 		if (event === "before_agent_start") {
 			pi.on(event, (async (e, ctx) => {
 				if (e.messageType === "user") continued.delete(ctx.sessionManager.getSessionId());
+				await toolsReady(ctx.sessionManager.getSessionId());
 				const out = await handler({
 					reason: "prompt",
 					prompt: e.prompt,

@@ -24,7 +24,7 @@ SUBSTRATE_AGENT_KEY_PATH=<path to its key> \
 pi -e /path/to/synoptic/packages/cortext-pi
 ```
 
-Give the Pi agent its own registered key; do not reuse another harness's. Run it from inside the repo whose rows you want; the project scope is the repo root's basename.
+Give the Pi agent its own registered key; do not reuse another harness's. A server that refuses unsigned reads gives a session without a key only a line saying the store is unavailable. Run it from inside the repo whose rows you want; the project scope is the repo root's basename.
 
 The skin does not add the Substrate MCP server. Add it yourself, with `act` switched on:
 
@@ -32,7 +32,7 @@ The skin does not add the Substrate MCP server. Add it yourself, with `act` swit
 pi mcp add substrate --env SUBSTRATE_URL=https://substrate.example:3100 --env SUBSTRATE_MCP_TOOLS=core,act -- npx -y @mnmal-ai/substrate mcp
 ```
 
-The cold-start names the substrate tools only in a session whose tool list has them by name.
+The cold-start names the substrate tools only in a session whose tool list has them by name. Pi connects MCP servers in the background, so a session's first prompt waits up to 3 seconds for them.
 
 ## Not yet
 
