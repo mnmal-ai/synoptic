@@ -9702,7 +9702,7 @@ function cortext(pi, env = process.env, harness = "omp") {
 				namespace,
 				project: projectSlug(sessionRoot(ctx.cwd), env) ?? null,
 				fetchImpl: access(env).fetchImpl
-			}, tasks.get(id) ?? null, cp, `OMP session ${id.slice(0, 8)}`), SAVE_TIMEOUT_MS, null);
+			}, tasks.get(id) ?? null, cp, `${harness.toUpperCase()} session ${id.slice(0, 8)}`), SAVE_TIMEOUT_MS, null);
 			if (saved === null) return void 0;
 			tasks.set(id, saved.task);
 			return { compaction: {

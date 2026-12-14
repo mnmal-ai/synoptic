@@ -386,7 +386,7 @@ export default function cortext(
             tasks.get(id) ?? null,
             cp,
             // Not the request: a Task title is readable by every agent in the namespace.
-            `OMP session ${id.slice(0, 8)}`
+            `${harness.toUpperCase()} session ${id.slice(0, 8)}`
           ),
         SAVE_TIMEOUT_MS,
         null
