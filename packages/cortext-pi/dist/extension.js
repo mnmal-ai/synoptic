@@ -9755,6 +9755,7 @@ function cortextPi(pi, env = process.env) {
 		}
 		if (event === "session_stop") {
 			pi.on("agent_before_settle", (async (e, ctx) => {
+				if (ctx.mode === "print") return void 0;
 				const id = ctx.sessionManager.getSessionId();
 				const out = await handler({ stop_hook_active: continued.has(id) }, ctx);
 				if (out === void 0) return void 0;
