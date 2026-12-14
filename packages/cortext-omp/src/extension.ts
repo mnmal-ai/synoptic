@@ -59,6 +59,8 @@ export type OmpContext = {
   sessionManager: { getSessionId(): string };
   /** Aborts the current agent operation (maps to session.abort). */
   abort(): void;
+  /** Pi's run mode: 'tui', 'rpc', 'json' or 'print'. */
+  mode?: string;
 };
 type BeforeAgentStart = { reason: 'prompt' | 'revive'; prompt?: string; systemPrompt: string[] };
 type SessionStop = { stop_hook_active: boolean };
@@ -296,7 +298,9 @@ export default function cortext(
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {
-      startPush(ctx.sessionManager.getSessionId());
+      // A print-mode run prints only its last assistant message, and pushed mail
+      // either lands after it or is answered in its place. The mail stays unread.
+      if (ctx.mode !== 'print') startPush(ctx.sessionManager.getSessionId());
       // Hand the interrupt to the push bridge so urgent mail can cut the turn.
       push.setInterrupt(() => ctx.abort());
       // A revived subagent's result is discarded.
