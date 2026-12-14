@@ -2302,6 +2302,7 @@ async function deliver(b, $, m) {
 	if (m.held) return;
 	const { value: ids = [] } = await $.state.get(DELIVERED);
 	if (ids.includes(m.id)) return;
+	if (b.instance !== null) b.instance = sessionInstance(await $.session.id());
 	const now = await $.clock.now();
 	let wakeNow = false;
 	let handing = b.turnId !== void 0;
