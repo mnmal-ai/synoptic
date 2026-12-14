@@ -1,6 +1,6 @@
 {
   "name": "@mnmal-ai/cortext-pi",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Cortext — the Pi skin: cold-start, agent mail and checkpoints as a Pi extension, bundling the @mnmal-ai/synoptic host into a committed dist artifact.",
   "license": "Apache-2.0",
   "repository": {
