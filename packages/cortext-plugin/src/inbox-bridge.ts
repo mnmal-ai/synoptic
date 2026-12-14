@@ -120,6 +120,8 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   if (m.held) return;
   const { value: ids = [] } = await $.state.get(DELIVERED);
   if (ids.includes(m.id)) return;
+  // Re-read on every delivery: /clear gives the session a new id without raising session.start.
+  if (b.instance !== null) b.instance = sessionInstance(await $.session.id());
   const now = await $.clock.now();
   // Mail is claimed only when this session is about to act on it: a running turn reads the row at
   // its next step, and a wake starts a turn for it. An idle session that will not wake claims

@@ -34,6 +34,8 @@ type Options = {
   env?: Record<string, string>;
   /** What the claim helper answers for a message id. Default: this session wins. */
   claim?: (id: string) => string;
+  /** The session id the engine reports. Default: a fixed id. */
+  sessionId?: () => string;
   /** Registered above the default `turn.abort` answer, so it can refuse in its place. */
   abort?: (e: { turnId: string }) => unknown;
 };
@@ -62,7 +64,9 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
 
   on('session.start', async (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
   on('command.register', async () => ({ value: undefined })); // the Todos and sharing commands
-  on('session.id', async () => ({ value: '1a2b3c4d-0000-0000-0000-000000000000' })); // sharing's instance
+  on('session.id', async () => ({
+    value: opts.sessionId?.() ?? '1a2b3c4d-0000-0000-0000-000000000000' // sharing's instance
+  }));
   on('turn.start', async (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }));
   on('turn.complete', async () => ({ text: '' }));
   // biome-ignore lint/correctness/useYield: an empty step, answered whole with no chunks
@@ -476,6 +480,18 @@ test('mail that lands mid-turn is claimed for this session before it is appended
   expect(h.claims).toEqual([['u1', ME]]);
   expect(h.appended).toHaveLength(1);
   expect(h.appended[0]).toContain(`Claimed for this session (${ME}) until `);
+});
+
+test('after the session id changes, mail is claimed under the new stamp', async ($, on) => {
+  // /clear gives the session a new id without raising session.start again.
+  let id = '1a2b3c4d-0000-0000-0000-000000000000';
+  const h = harness(on, [[LIVE(), { pause: 1_000 }, msg(1)]], { sessionId: () => id });
+  await $.turn.start({ text: 'work', turnId: 't1' });
+  await start($, h);
+  id = 'ffffffff-0000-0000-0000-000000000000';
+  await h.clock.advance(1_000);
+  expect(h.claims).toEqual([['u1', 'session:ffffffff']]);
+  expect(h.appended[0]).toContain('Claimed for this session (session:ffffffff) until ');
 });
 
 test('mail another session claimed first is not appended and does not wake', async ($, on) => {
