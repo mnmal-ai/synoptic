@@ -34,3 +34,14 @@ it('continues a session for mail once per user prompt', async () => {
   await start('user');
   expect(await settle()).toMatchObject({ continue: true });
 });
+
+it('does not continue a print-mode run, whose output is only the last answer', async () => {
+  const { default: cortextPi } = await import('../src/extension.js');
+  const handlers = new Map<string, Fn>();
+  cortextPi({ on: (name, h) => handlers.set(name, h as unknown as Fn) }, {});
+  const ctx = (mode: string) => ({ mode, cwd: '.', sessionManager: { getSessionId: () => 's2' } });
+  const settle = (mode: string) =>
+    (handlers.get('agent_before_settle') as Fn)({ entries: [] }, ctx(mode));
+  expect(await settle('print')).toBeUndefined();
+  expect(await settle('json')).toMatchObject({ continue: true });
+});

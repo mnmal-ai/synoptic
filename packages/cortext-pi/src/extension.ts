@@ -80,7 +80,13 @@ export default function cortextPi(pi: PiApi, env: NodeJS.ProcessEnv = process.en
       return;
     }
     if (event === 'session_stop') {
-      pi.on('agent_before_settle', (async (e: BeforeSettle, ctx: OmpContext) => {
+      pi.on('agent_before_settle', (async (
+        e: BeforeSettle,
+        ctx: OmpContext & { mode?: string }
+      ) => {
+        // `pi -p` prints only the last answer, so a continuation for mail would
+        // replace the answer to the prompt. The system prompt still names the mail.
+        if (ctx.mode === 'print') return undefined;
         const id = ctx.sessionManager.getSessionId();
         const out = (await handler({ stop_hook_active: continued.has(id) } as never, ctx)) as
           | { additionalContext: string }
