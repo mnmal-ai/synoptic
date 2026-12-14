@@ -44,4 +44,23 @@ describe('the mail watcher starts with the first turn', () => {
     await fire('before_agent_start', { reason: 'prompt', systemPrompt: [] });
     expect(started.count).toBe(2);
   });
+
+  it('is not started in a print-mode run', async () => {
+    const handlers = new Map<string, (e: unknown, c: OmpContext) => Promise<unknown>>();
+    const pi = {
+      on: (name: string, h: never) => handlers.set(name, h),
+      sendMessage: () => {}
+    } as unknown as OmpApi;
+    cortext(pi, {});
+    const fire = (mode: string) =>
+      handlers.get('before_agent_start')?.(
+        { reason: 'prompt', systemPrompt: [] },
+        { mode, cwd: process.cwd(), sessionManager: { getSessionId: () => 's2' }, abort() {} }
+      );
+    const before = started.count;
+    await fire('print');
+    expect(started.count).toBe(before);
+    await fire('json');
+    expect(started.count).toBe(before + 1);
+  });
 });

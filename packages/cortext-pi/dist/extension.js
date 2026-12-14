@@ -9635,7 +9635,7 @@ function cortext(pi, env = process.env, harness = "omp") {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
-			startPush(ctx.sessionManager.getSessionId());
+			if (ctx.mode !== "print") startPush(ctx.sessionManager.getSessionId());
 			push.setInterrupt(() => ctx.abort());
 			if (event.reason !== "prompt") return void 0;
 			const id = ctx.sessionManager.getSessionId();
