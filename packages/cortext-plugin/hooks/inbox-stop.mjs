@@ -941,8 +941,8 @@ async function claimMessage({ env, id, instance, fetchImpl = substrateFetch, tim
 function shortSessionId(sessionId) {
 	const s = String(sessionId ?? "").trim();
 	if (s.length === 0) return null;
-	const head = s.replace(/-/g, "").slice(0, 8);
-	return head.length === 0 ? null : head;
+	const tail = s.replace(/-/g, "").slice(-8);
+	return tail.length === 0 ? null : tail;
 }
 /** The stamp a session sends and claims with, or null without a session id. */
 function sessionInstance(sessionId) {

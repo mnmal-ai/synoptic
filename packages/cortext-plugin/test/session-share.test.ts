@@ -50,7 +50,7 @@ function server(on: any, opts: { kid?: string; feeds?: Feed[]; events?: Event[] 
   const logs: string[] = [];
 
   on('session.start', async (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
-  on('session.id', async () => ({ value: '1a2b3c4d-0000-0000-0000-000000000000' }));
+  on('session.id', async () => ({ value: '00000000-0000-0000-0000-00001a2b3c4d' }));
   on('command.register', async () => ({ value: undefined }));
   on('env.get', async () => ({ value: undefined }));
   on('env.set', async () => ({ value: undefined }));

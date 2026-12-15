@@ -1,5 +1,6 @@
 import type { EngineInterface, On, RenderElement } from 'claude-code';
 import { atom, read, update } from 'claude-code';
+import { sessionInstance } from '../../synoptic/src/session.js';
 import type { FeedEvent, FeedRow } from '../types';
 import { el } from './el.js';
 import { mailCard, messageRow, splitKid } from './mail-view.js';
@@ -32,7 +33,7 @@ export type SharePane = {
   ns: string;
   server: string; // the substrate MCP server's name as /mcp lists it
   project: string;
-  instance: string; // `session:<8 hex>`, the tag this session stamps on its mail
+  instance: string; // `session:<last 8 of the session id>`, the tag this session stamps on its mail
   kid: string; // this repo's key as whoami names it; '' until asked
   feed: string | undefined; // this session's feed, checked live since the module loaded
   step: number; // the feed's latest step this module wrote or read
@@ -340,7 +341,7 @@ export async function startShare(p: SharePane, $: EngineInterface, cwd: string):
   p.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
   p.server = (await $.env.get('SYNOPTIC_SUBSTRATE_MCP')) || 'substrate';
   p.project = cwd.split('/').filter(Boolean).at(-1) ?? 'unknown';
-  p.instance = `session:${(await $.session.id()).slice(0, 8)}`;
+  p.instance = sessionInstance(await $.session.id()) ?? p.instance;
   await $.command.register({
     name: 'cortext-share',
     description: 'Share this session read-only: /cortext-share on | off'

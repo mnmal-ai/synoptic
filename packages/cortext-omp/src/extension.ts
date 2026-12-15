@@ -36,7 +36,7 @@ import { runColdStart, truncateToBudget } from '../../synoptic/src/cold-start.js
 import { readOrNull } from '../../synoptic/src/fs-safe.js';
 import { inboxStopNudge, promptHookContext } from '../../synoptic/src/inbox-hooks.js';
 import { projectSlug, sessionRoot } from '../../synoptic/src/scope.js';
-import { sessionInstance } from '../../synoptic/src/session.js';
+import { sessionInstance, shortSessionId } from '../../synoptic/src/session.js';
 import { parseMaxBytes, SESSION_START_BUDGET_MS } from '../../synoptic/src/session-start.js';
 import {
   buildCheckpoint,
@@ -395,7 +395,7 @@ export default function cortext(
             tasks.get(id) ?? null,
             cp,
             // Not the request: a Task title is readable by every agent in the namespace.
-            `${harness.toUpperCase()} session ${id.slice(0, 8)}`
+            `${harness.toUpperCase()} session ${shortSessionId(id)}`
           ),
         SAVE_TIMEOUT_MS,
         null

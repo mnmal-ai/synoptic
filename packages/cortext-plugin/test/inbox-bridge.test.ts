@@ -65,7 +65,7 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
   on('session.start', async (_$: unknown, e: { cwd: string }) => ({ cwd: e.cwd }));
   on('command.register', async () => ({ value: undefined })); // the Todos and sharing commands
   on('session.id', async () => ({
-    value: opts.sessionId?.() ?? '1a2b3c4d-0000-0000-0000-000000000000' // sharing's instance
+    value: opts.sessionId?.() ?? '00000000-0000-0000-0000-00001a2b3c4d' // sharing's instance
   }));
   on('turn.start', async (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }));
   on('turn.complete', async () => ({ text: '' }));
@@ -484,11 +484,11 @@ test('mail that lands mid-turn is claimed for this session before it is appended
 
 test('after the session id changes, mail is claimed under the new stamp', async ($, on) => {
   // /clear gives the session a new id without raising session.start again.
-  let id = '1a2b3c4d-0000-0000-0000-000000000000';
+  let id = '00000000-0000-0000-0000-00001a2b3c4d';
   const h = harness(on, [[LIVE(), { pause: 1_000 }, msg(1)]], { sessionId: () => id });
   await $.turn.start({ text: 'work', turnId: 't1' });
   await start($, h);
-  id = 'ffffffff-0000-0000-0000-000000000000';
+  id = '00000000-0000-0000-0000-0000ffffffff';
   await h.clock.advance(1_000);
   expect(h.claims).toEqual([['u1', 'session:ffffffff']]);
   expect(h.appended[0]).toContain('Claimed for this session (session:ffffffff) until ');

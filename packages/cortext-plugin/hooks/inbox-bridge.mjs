@@ -205,8 +205,8 @@ function laterCursor(cursor, createdAt) {
 function shortSessionId(sessionId) {
 	const s = String(sessionId ?? "").trim();
 	if (s.length === 0) return null;
-	const head = s.replace(/-/g, "").slice(0, 8);
-	return head.length === 0 ? null : head;
+	const tail = s.replace(/-/g, "").slice(-8);
+	return tail.length === 0 ? null : tail;
 }
 /** The stamp a session sends and claims with, or null without a session id. */
 function sessionInstance(sessionId) {
@@ -1181,7 +1181,7 @@ async function startShare(p, $, cwd) {
 	p.ns = await $.env.get("SUBSTRATE_NAMESPACE") || "cortext";
 	p.server = await $.env.get("SYNOPTIC_SUBSTRATE_MCP") || "substrate";
 	p.project = cwd.split("/").filter(Boolean).at(-1) ?? "unknown";
-	p.instance = `session:${(await $.session.id()).slice(0, 8)}`;
+	p.instance = sessionInstance(await $.session.id()) ?? p.instance;
 	await $.command.register({
 		name: "cortext-share",
 		description: "Share this session read-only: /cortext-share on | off"

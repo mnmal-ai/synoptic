@@ -341,7 +341,7 @@ describe('a full inbox page is a lower bound', () => {
 });
 
 describe('mail claimed by another session of the identity', () => {
-  const SESSION = '1a2b3c4d-0000-4000-8000-000000000000';
+  const SESSION = '00000000-0000-4000-8000-00001a2b3c4d';
   const claimed = (shortId, by, ageMs) => ({
     ...unread(shortId, `subject ${shortId}`),
     claimedBy: by,

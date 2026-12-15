@@ -146,7 +146,7 @@ describe('runColdStart — rule index', () => {
     const out = await runColdStart({
       ...base,
       agentKid: 'k@Box',
-      sessionId: '125f8d22-0044',
+      sessionId: '0044-125f8d22',
       fetchImpl
     });
     const at = (s) => out.indexOf(s);

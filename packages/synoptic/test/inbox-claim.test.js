@@ -6,7 +6,7 @@ import { CLAIM_TTL_MS } from '../src/inbox-push.js';
 const KID = 'substrate-claude@Desk';
 const ENV = { SUBSTRATE_URL: 'https://h:3100', SUBSTRATE_AGENT_KEY_ID: KID };
 const ME = 'session:1a2b3c4d';
-const SESSION = '1a2b3c4d-0000-4000-8000-000000000000';
+const SESSION = '00000000-0000-4000-8000-00001a2b3c4d';
 const KEY = 'cortext/claimAgentMessage';
 
 const answer =

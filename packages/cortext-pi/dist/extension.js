@@ -8291,8 +8291,8 @@ function projectWhere(slug) {
 function shortSessionId(sessionId) {
 	const s = String(sessionId ?? "").trim();
 	if (s.length === 0) return null;
-	const head = s.replace(/-/g, "").slice(0, 8);
-	return head.length === 0 ? null : head;
+	const tail = s.replace(/-/g, "").slice(-8);
+	return tail.length === 0 ? null : tail;
 }
 /** The stamp a session sends and claims with, or null without a session id. */
 function sessionInstance(sessionId) {
@@ -9744,7 +9744,7 @@ function cortext(pi, env = process.env, harness = "omp") {
 				namespace,
 				project: projectSlug(sessionRoot(ctx.cwd), env) ?? null,
 				fetchImpl: access(env).fetchImpl
-			}, tasks.get(id) ?? null, cp, `${harness.toUpperCase()} session ${id.slice(0, 8)}`), SAVE_TIMEOUT_MS, null);
+			}, tasks.get(id) ?? null, cp, `${harness.toUpperCase()} session ${shortSessionId(id)}`), SAVE_TIMEOUT_MS, null);
 			if (saved === null) return void 0;
 			tasks.set(id, saved.task);
 			return { compaction: {
