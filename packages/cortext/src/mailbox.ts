@@ -58,7 +58,12 @@ import {
   resolveIdentity,
   updateResolver
 } from '@mnmal-ai/substrate/sdk';
-import { isLocalIdentity, mailReadScope, messageParticipantsOnly } from './participants.js';
+import {
+  isLocalIdentity,
+  type MailReadScope,
+  mailReadScope,
+  messageParticipantsOnly
+} from './participants.js';
 import { BODY_MAX_BYTES, SUBJECT_MAX_CHARS } from './relay/deliver.js';
 import { peerFor, peerUnavailable } from './relay/outbox.js';
 
@@ -632,14 +637,15 @@ function claimResolver(installCtx: NamespaceInstallContext): TypedResolver<Row |
  * grant problem. Field defs arrive pre-augmentation; the reserved engine
  * fields are added here, the way defineNamespace adds them for autoCRUD types.
  * `actions` are the type's declared `act` actions. `relay` is whether this server relays mail to
- * peer servers (it has a `mailDomain`).
+ * peer servers (it has a `mailDomain`). Returns the read scope, whose `forgetMoved` the caller puts
+ * on the AgentIdentity writes.
  */
 export function installMailboxMutations(
   ctx: NamespaceInstallContext,
   messageFields: Record<string, FieldDef>,
   actions?: Record<string, ActionDecl>,
   relay = false
-): void {
+): MailReadScope {
   const fields: Record<string, FieldDef> = { ...messageFields, ...RESERVED_AUTOCRUD_FIELDS };
 
   // Same layering defineNamespace applies to autoCRUD types: plugin policy
@@ -769,4 +775,5 @@ export function installMailboxMutations(
     ...(transitionPolicy !== undefined ? { policy: transitionPolicy } : {}),
     fields
   });
+  return scope;
 }

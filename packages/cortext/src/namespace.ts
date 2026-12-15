@@ -1120,7 +1120,7 @@ export function buildClaudeNamespace(
       baseInstall(ctx);
       // `types` is optional on the interface but defineNamespace always
       // populates it — `!` per the internal-seam convention.
-      installMailboxMutations(
+      const mailScope = installMailboxMutations(
         ctx,
         // biome-ignore lint/style/noNonNullAssertion: deliberate internal-seam assertion, see above
         definition.types!.AgentMessage!.fields as Record<string, FieldDef>,
@@ -1140,14 +1140,15 @@ export function buildClaudeNamespace(
         ],
         [
           'updateAgentIdentity',
-          (r: RegistryEntryResolver) => identitySelfOnly(ctx, 'updateAgentIdentity', r)
+          (r: RegistryEntryResolver) =>
+            mailScope.forgetMoved(identitySelfOnly(ctx, 'updateAgentIdentity', r))
         ],
         [
           'deleteAgentIdentity',
           (r: RegistryEntryResolver) =>
             operatorOnly(
               'deleteAgentIdentity',
-              r,
+              mailScope.forgetMoved(r),
               'delete an identity row; retire it with active: false instead'
             )
         ],

@@ -68,6 +68,8 @@ export interface MailReadScope {
   policy: Policy;
   /** Looks up the caller's directory row, then runs `inner`. */
   wrap(inner: RegistryEntryResolver): RegistryEntryResolver;
+  /** Wraps an AgentIdentity update or delete: a kid the row no longer names stops matching at once. */
+  forgetMoved(inner: RegistryEntryResolver): RegistryEntryResolver;
 }
 
 /**
@@ -76,9 +78,9 @@ export interface MailReadScope {
  *
  * A policy is synchronous and a message names its recipient by directory row
  * id, so `wrap` looks up the caller's own row before the resolver runs and the
- * filter reads it from `rowIdOf`. Each call looks again, so a kid that was
- * moved or removed loses its mail at its next call. A caller not looked up yet
- * matches no message as recipient.
+ * filter reads it from `rowIdOf`. Each call looks again. A live subscription
+ * makes no further calls, so `forgetMoved` drops a kid when its row is moved or
+ * deleted. A caller not looked up matches no message as recipient.
  */
 export function mailReadScope(installCtx: NamespaceInstallContext): MailReadScope {
   const rowIdOf = new Map<string, unknown>();
@@ -103,6 +105,17 @@ export function mailReadScope(installCtx: NamespaceInstallContext): MailReadScop
         else rowIdOf.set(caller, rows[0].id);
       }
       return inner(ctx, args);
+    },
+    // Dropped before the write commits, so no later message can be pushed to the old kid.
+    // shortcut: if that write then rolls back, the kid's open subscription gets no received mail
+    // until its next call; a lookup in flight during the write can restore the old entry until
+    // then. Move this to a commit-time hook that sees the row if either matters.
+    forgetMoved: (inner) => async (ctx: RequestContext, args: ResolverArgs) => {
+      const written = (await inner(ctx, args)) as Row | null;
+      // A delete answers without a `kid`, so every kid held for the row is dropped.
+      for (const [kid, id] of rowIdOf)
+        if (id === written?.id && kid !== written?.kid) rowIdOf.delete(kid);
+      return written;
     }
   };
 }

@@ -63,6 +63,27 @@ async function send(subject: string, extra: Record<string, unknown> = {}): Promi
   return (sent.data as { id: string }[])[0]?.id as string;
 }
 
+/** An open subscription to all mail as `kid`: the frames it was sent, as [kind, subjects]. */
+async function watch(kid: string) {
+  const frames: [string, (string | undefined)[]][] = [];
+  const handle = await engine.subscribe({
+    id: kid,
+    frame: { [MAIL]: { params: {}, fields: { subject: true } } },
+    ctx: ctx(kid),
+    onFrame: (f) => {
+      const data = (f as { data?: Record<string, unknown> }).data?.[MAIL];
+      const rows = (Array.isArray(data) ? data : [data]) as ({ subject?: string } | undefined)[];
+      frames.push([f.kind, rows.map((r) => r?.subject)]);
+    }
+  });
+  return { frames, cancel: () => handle.cancel() };
+}
+
+async function waitForFrames(frames: unknown[], count: number): Promise<void> {
+  const deadline = Date.now() + 2000;
+  while (frames.length < count && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+}
+
 beforeEach(async () => {
   store = new MemoryDataset({ namespace: NS });
   const composed = await compose({
@@ -104,31 +125,50 @@ describe('reading mail', () => {
   });
 
   it('pushes a new message to its recipient and not to a stranger', async () => {
-    const pushed: Record<string, unknown[]> = { [RECIPIENT]: [], [STRANGER]: [] };
-    const handles = [];
-    for (const kid of [RECIPIENT, STRANGER])
-      handles.push(
-        await engine.subscribe({
-          id: kid,
-          frame: { [MAIL]: { params: {}, fields: { subject: true } } },
-          ctx: ctx(kid),
-          onFrame: (f) => {
-            const data = (f as { data?: Record<string, unknown> }).data?.[MAIL];
-            const rows = (Array.isArray(data) ? data : [data]) as { subject: string }[];
-            pushed[kid]?.push([f.kind, rows.map((r) => r.subject)]);
-          }
-        })
-      );
+    const recipient = await watch(RECIPIENT);
+    const stranger = await watch(STRANGER);
     await send('live');
-    const deadline = Date.now() + 2000;
-    while ((pushed[RECIPIENT]?.length ?? 0) < 2 && Date.now() < deadline)
-      await new Promise((r) => setTimeout(r, 5));
-    for (const h of handles) h.cancel();
-    expect(pushed[RECIPIENT]).toEqual([
+    await waitForFrames(recipient.frames, 2);
+    for (const w of [recipient, stranger]) w.cancel();
+    expect(recipient.frames).toEqual([
       ['snapshot', ['hello']],
       ['add', ['live']]
     ]);
-    expect(pushed[STRANGER]).toEqual([['snapshot', []]]);
+    expect(stranger.frames).toEqual([['snapshot', []]]);
+  });
+
+  it('stops pushing to an open subscription once the row is moved to another kid', async () => {
+    const old = await watch(RECIPIENT);
+    const sender = await watch(SENDER);
+    const moved = 'agent-d@host-a.example';
+    await mutate(OPERATOR, 'updateAgentIdentity', { id: ids[RECIPIENT], kid: moved });
+    await send('after the move', { to: moved });
+    await waitForFrames(sender.frames, 2);
+    for (const w of [old, sender]) w.cancel();
+    expect(sender.frames[1]).toEqual(['add', ['after the move']]);
+    expect(old.frames).toEqual([['snapshot', ['hello']]]);
+  });
+
+  it('keeps pushing to an open subscription when its row changes but its kid does not', async () => {
+    const recipient = await watch(RECIPIENT);
+    await mutate(OPERATOR, 'updateAgentIdentity', { id: ids[RECIPIENT], project: 'p' });
+    await send('live');
+    await waitForFrames(recipient.frames, 2);
+    recipient.cancel();
+    expect(recipient.frames[1]).toEqual(['add', ['live']]);
+  });
+
+  it('stops pushing to an open subscription once the row is deleted', async () => {
+    const old = await watch(RECIPIENT);
+    const sender = await watch(SENDER);
+    const gone = await mutate(OPERATOR, 'deleteAgentIdentity', { id: ids[RECIPIENT] });
+    expect(gone.code).toBeUndefined();
+    await mutate(SENDER, 'updateAgentMessage', { id: messageId, tags: ['late'] });
+    await waitForFrames(sender.frames, 2);
+    for (const w of [old, sender]) w.cancel();
+    expect(sender.frames.length).toBeGreaterThan(1);
+    // A `remove` takes the row away and carries no mail.
+    expect(old.frames.slice(1).filter(([kind]) => kind !== 'remove')).toEqual([]);
   });
 
   it('a retired recipient leaves its mail to the sender and an operator', async () => {
