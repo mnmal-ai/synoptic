@@ -61,6 +61,8 @@ export type OmpContext = {
   abort(): void;
   /** Pi's run mode: 'tui', 'rpc', 'json' or 'print'. */
   mode?: string;
+  /** The session's model. Pi documents `contextWindow` in tokens; a host without it gets whole mail. */
+  model?: { contextWindow?: number };
 };
 type BeforeAgentStart = { reason: 'prompt' | 'revive'; prompt?: string; systemPrompt: string[] };
 type SessionStop = { stop_hook_active: boolean };
@@ -249,6 +251,7 @@ export default function cortext(
     toolFinished() {},
     turnEnded() {},
     setInterrupt() {},
+    setContextWindow() {},
     stop() {}
   };
   let push = idle;
@@ -303,6 +306,8 @@ export default function cortext(
       if (ctx.mode !== 'print') startPush(ctx.sessionManager.getSessionId());
       // Hand the interrupt to the push bridge so urgent mail can cut the turn.
       push.setInterrupt(() => ctx.abort());
+      // Read at every turn, because the user can change the model in a session.
+      push.setContextWindow(ctx.model?.contextWindow);
       // A revived subagent's result is discarded.
       if (event.reason !== 'prompt') return undefined;
       const id = ctx.sessionManager.getSessionId();

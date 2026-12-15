@@ -5631,12 +5631,13 @@ const MAIL_FIELDS_CLAIM = ["claimedBy", "claimedAt"];
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = "unknown remote sender";
-/** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
-function cutPeerText(text) {
-	const cut = text.slice(0, PEER_TEXT_MAX);
+/** Cut to `max` UTF-16 units without leaving half of a surrogate pair. */
+function cutText(text, max) {
+	const cut = text.slice(0, max);
 	const last = cut.charCodeAt(cut.length - 1);
 	return last >= 55296 && last <= 56319 && text.length > cut.length ? cut.slice(0, -1) : cut;
 }
+const cutPeerText = (text) => cutText(text, PEER_TEXT_MAX);
 /**
 * A substrate AgentMessage row (with `_metadata`) as a flat message. For mail relayed from another
 * server `from` is the sender's kid as that server named it, and `external` says which server

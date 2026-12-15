@@ -628,12 +628,13 @@ const CLAIM_TTL_MS = 6e5;
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = "unknown remote sender";
-/** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
-function cutPeerText(text) {
-	const cut = text.slice(0, PEER_TEXT_MAX);
+/** Cut to `max` UTF-16 units without leaving half of a surrogate pair. */
+function cutText(text, max) {
+	const cut = text.slice(0, max);
 	const last = cut.charCodeAt(cut.length - 1);
 	return last >= 55296 && last <= 56319 && text.length > cut.length ? cut.slice(0, -1) : cut;
 }
+const cutPeerText = (text) => cutText(text, PEER_TEXT_MAX);
 /**
 * A substrate AgentMessage row (with `_metadata`) as a flat message. For mail relayed from another
 * server `from` is the sender's kid as that server named it, and `external` says which server
@@ -679,7 +680,7 @@ function takenBy(m, instance, nowMs) {
 }
 /** How to take a message before acting on it. Sessions on one identity all receive the same mail. */
 function claimHow(ns, id, instance) {
-	return `Other sessions of this identity are shown the same mail. Before any action others can see (a message to a person, a reply, a post, a push), take it with ${ns}/claimAgentMessage { id: "${id}", instance: "${typeof instance === "string" && instance !== "" ? instance : "<your session stamp>"}" }. A refusal with already_claimed means another session has it: do not act on it.`;
+	return `Other sessions see this mail too. Before any action others can see, claim it: ${ns}/claimAgentMessage { id: "${id}", instance: "${typeof instance === "string" && instance !== "" ? instance : "<your session stamp>"}" }. If that is refused already_claimed, do not act on it.`;
 }
 const asciiLower = (v) => v.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
 /**

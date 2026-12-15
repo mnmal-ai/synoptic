@@ -169,7 +169,7 @@ describe('the Stop check claims the mail it hands over', () => {
     const { reason } = JSON.parse(await stop(fetchImpl));
     expect(reason).toContain('uuid-1');
     expect(reason).not.toContain('are claimed for this session');
-    expect(reason).toContain('take it with cortext/claimAgentMessage');
+    expect(reason).toContain('claim it: cortext/claimAgentMessage');
   });
 
   it('a session with no id claims nothing', async () => {
