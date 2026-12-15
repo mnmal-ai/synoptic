@@ -1,5 +1,5 @@
 import type { EngineHandle, PackEnvelope, SubstrateResponse } from '@mnmal-ai/substrate/sdk';
-import { makeCtx } from '@mnmal-ai/substrate/sdk';
+import { makeCtx, queryAll } from '@mnmal-ai/substrate/sdk';
 import {
   type ComposeResult,
   compose,
@@ -232,6 +232,8 @@ describe('runCompact', () => {
       grants: { '*': ['read', 'mutate'] }
     };
 
+    const OPERATOR = { id: 'ops', agentKeyId: 'ops', grants: { '*': ['read', 'admin'] } };
+
     async function makeIdentity(server: MemorySubstrateServer, kid: string): Promise<void> {
       await server.inject({
         method: 'POST',
@@ -281,10 +283,13 @@ describe('runCompact', () => {
       const result = await runCompact(harness.engine, NS, 7, false, { mailMaxAgeMs: -60_000 });
       expect(result.messagesArchived).toBe(1);
 
-      const rows = await listRows<{ id: IdValue; archived: boolean }>(
-        harness.server,
+      const rows = await queryAll<{ id: IdValue; archived: boolean }>(
+        harness.engine,
+        NS,
         'AgentMessage',
-        { id: true, archived: true }
+        {},
+        ['id', 'archived'],
+        OPERATOR
       );
       expect(rows.find((r) => r.id === ackedId)?.archived).toBe(true);
       expect(rows.find((r) => r.id === unreadId)?.archived).toBe(false);
@@ -309,10 +314,13 @@ describe('runCompact', () => {
       const result = await runCompact(harness.engine, NS, 7, true, { mailMaxAgeMs: -60_000 });
       expect(result.messagesArchived).toBe(1);
 
-      const rows = await listRows<{ id: IdValue; archived: boolean }>(
-        harness.server,
+      const rows = await queryAll<{ id: IdValue; archived: boolean }>(
+        harness.engine,
+        NS,
         'AgentMessage',
-        { id: true, archived: true }
+        {},
+        ['id', 'archived'],
+        OPERATOR
       );
       expect(rows.find((r) => r.id === ackedId)?.archived).toBe(false);
     });

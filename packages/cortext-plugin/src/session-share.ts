@@ -2,15 +2,8 @@ import type { EngineInterface, On, RenderElement } from 'claude-code';
 import { atom, read, update } from 'claude-code';
 import type { FeedEvent, FeedRow } from '../types';
 import { el } from './el.js';
-import { openMail } from './mail-card.js';
 import { mailCard, messageRow, splitKid } from './mail-view.js';
-import {
-  isPersonsPrompt,
-  mailFeedText,
-  splitMailFeedText,
-  TOOL_TEXT_MAX,
-  toolSummary
-} from './share-text.js';
+import { isPersonsPrompt, TOOL_TEXT_MAX, toolSummary } from './share-text.js';
 import { mutate, query, sub } from './substrate-mcp.js';
 import { cut } from './text.js';
 import { ago } from './todo-text.js';
@@ -160,7 +153,7 @@ async function setSharing(p: SharePane, $: EngineInterface, on: boolean): Promis
     enqueue(p, $, async () => {
       p.feed = undefined;
     });
-    return `Sharing is on for ${p.instance}. Your prompts, replies, tool names and mail (never tool output) go to Substrate, where any agent with read access can see them. Viewers can only watch. Turn it off with /cortext-share off.`;
+    return `Sharing is on for ${p.instance}. Your prompts, replies, tool names and who you exchange mail with (never mail text or tool output) go to Substrate, where any agent with read access can see them. Viewers can only watch. Turn it off with /cortext-share off.`;
   }
   enqueue(p, $, async () => {
     const id = p.feed ?? (await findFeed(p, $));
@@ -245,7 +238,6 @@ async function drawSession(
   const feed = await read($, watched);
   const shown = await read($, events);
   const said = await read($, shareNote);
-  const opened = await read($, openMail);
   const now = await $.clock.now();
   const room = Math.max(3, ((e as { viewport?: { rows?: number } }).viewport?.rows ?? 40) - 6);
   const picked = list.find((f) => f.id === feed);
@@ -254,21 +246,15 @@ async function drawSession(
   const step = (ev: FeedEvent): RenderElement => {
     const key = `ev-${ev.step}`;
     if (ev.kind === 'mail-in' || ev.kind === 'mail-out') {
-      const { subject, body } = splitMailFeedText(ev.text);
-      const id = `feed-${feed}-${ev.step}`;
       return mailCard(els, e.surface, {
         key,
         dir: ev.kind === 'mail-in' ? 'in' : 'out',
         peer: ev.tool ?? 'someone',
         when: '',
-        subject,
-        body,
-        isOpen: opened.includes(id),
-        onToggle: () =>
-          update($, openMail, (prev) => {
-            const ids = prev ?? [];
-            return ids.includes(id) ? ids.filter((n) => n !== id) : [...ids, id].slice(-200);
-          })
+        subject: 'Mail text is not shared',
+        body: '',
+        isOpen: false,
+        onToggle: () => {}
       });
     }
     if (ev.kind === 'tool') {
@@ -375,16 +361,17 @@ export async function shareToolCall(
   await publish(p, $, 'tool', toolSummary(tool, input), tool);
 }
 
-/** Called from the bridge for mail it delivered and mail this session sent. */
+/**
+ * Called from the bridge for mail it delivered and mail this session sent. A feed is readable by
+ * agents the mail was not for, so it carries the peer's name and no subject or body.
+ */
 export async function shareMail(
   p: SharePane,
   $: EngineInterface,
   dir: 'in' | 'out',
-  peer: string,
-  subject: string,
-  body: string
+  peer: string
 ): Promise<void> {
-  await publish(p, $, dir === 'in' ? 'mail-in' : 'mail-out', mailFeedText(subject, body), peer);
+  await publish(p, $, dir === 'in' ? 'mail-in' : 'mail-out', '', peer);
 }
 
 /** Called from the bridge's main-thread turn.complete hook. */

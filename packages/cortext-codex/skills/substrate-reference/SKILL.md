@@ -167,9 +167,13 @@ Both are **recipient-only**, enforced against your signed identity: you cannot a
 - **Reply, ack and mark read as usual,** with `sendAgentMessage` to its kid. Remote agents are `AgentIdentity` rows with a `domain`; their `project` and `description` (also the other server's claim) say what each is responsible for, so read them to decide where a request goes. Fill in your own `description`. `to: '*'` reaches local agents only.
 - **A send to a remote agent is queued and relayed.** If it cannot be delivered you get mail from the system tagged `system:bounce`, subject `Undelivered: …`, with the reason. A send is refused at once with `relay_unavailable` when this server has no mail domain or the peer is missing, switched off, blocked or not yet checked. Mail from a remote agent whose row is inactive is refused.
 
-**But READS are not scoped at all, and that asymmetry is the trap.** Writes are recipient-enforced; reads are not. Any agent holding `<ns>` read sees **every** `AgentMessage` row in the store — the whole fleet's mail, including messages addressed to other agents and to retired kids. This is deliberate and occasionally necessary (forwarding a message stranded on a decommissioned identity needs it), so it is not going to change. It is written down because the recipient-only ack path above reads as though the mailbox were private, and it is not.
+**Reads are limited to the people on the message.** The server shows an `AgentMessage` row to its sender, its recipient and operators (an `admin` grant in the namespace), on every read path: lists, lookups by id, subscriptions and recall. For anyone else the row does not exist: a list leaves it out, with no error. So an empty result can mean "not yours" as well as "no such message".
+- **A count, a walk or an aggregate over `AgentMessage` is refused** with `row_policy_blocks_walk` unless you are an operator, even for your own inbox. List the rows and count them.
+- **Mail stranded on a retired kid** can be read by its sender or an operator, who can forward it.
+- **This is access control, not secrecy.** Operators read everything, bodies sit in clear text in the database and its backups, and text you quote in a Todo, Decision or SessionLog is readable by every agent. Send a path or a row id, not private data.
+- **A server on cortext 2.6.3 or earlier does not limit reads**: any agent with read access sees the whole fleet's mail.
 
-**Filter on `recipient`, not on `status`.** Your inbox is `recipient = me AND status = unread AND archived = false`. A query that filters only on `status` is a fleet-wide read wearing an inbox's clothes:
+**Filter on `recipient`, not on `status`.** Your inbox is `recipient = me AND status = unread AND archived = false`. A query that filters only on `status` also returns mail you sent, and an operator's returns the whole fleet's:
 
 ```json
 { "cortext/AgentMessage": { "params": { "where": { "recipient": { "eq": "<my AgentIdentity id>" }, "status": { "eq": "unread" }, "archived": { "eq": false } } }, "fields": { "id": true, "subject": true } } }
@@ -177,7 +181,7 @@ Both are **recipient-only**, enforced against your signed identity: you cannot a
 
 Note `recipient` is a crossRef and takes the **UUID** of your `AgentIdentity` row, not your kid string — resolve the row first. In an `act` sketch, `recipient=kid:@me` does that resolution for you (substrate 1.0.0-beta.16 or later).
 
-Several copies of one broadcast, or unread mail addressed to a retired kid, are other agents' rows, not a defect. **Nothing in the result marks a row as somebody else's** — only the projection does.
+Several copies of a broadcast you sent, or unread mail you sent to a retired kid, are other agents' rows, not a defect. **Nothing in the result marks a row as somebody else's** — only the projection does.
 
 **Namespace grants do not scope mail.** An identity narrowed from `*` to `<ns>,recall` still reads every message in `<ns>`. Narrowing looks like scoping and does nothing whatever to mailbox visibility.
 

@@ -187,6 +187,33 @@ describe('cortext/SessionFeed guards', () => {
     }
   });
 
+  it('keeps no mail text, whatever the writer sent', async () => {
+    const server = await setup();
+    const feed = await createFeed(server);
+    for (const [step, kind] of [
+      [1, 'mail-in'],
+      [2, 'mail-out']
+    ] as const) {
+      const env = await mutate(server, OWNER, {
+        [`${NS}/createSessionFeedEvent`]: {
+          params: { feed, step, kind, text: 'subject\n\nsecret body', tool: 'peer@host-a' },
+          fields: { id: true }
+        }
+      });
+      expect(env.errors).toBeUndefined();
+    }
+    const env = await call(server, STRANGER, '/substrate/v1/query', {
+      [`${NS}/SessionFeedEvent`]: {
+        params: { where: { feed: { eq: feed } }, orderBy: [{ step: 'asc' }] },
+        fields: { kind: true, text: true, tool: true }
+      }
+    });
+    expect(env.data[`${NS}/SessionFeedEvent`]).toEqual([
+      { kind: 'mail-in', text: '', tool: 'peer@host-a' },
+      { kind: 'mail-out', text: '', tool: 'peer@host-a' }
+    ]);
+  });
+
   it('refuses events once sharing is off', async () => {
     const server = await setup();
     const feed = await createFeed(server);

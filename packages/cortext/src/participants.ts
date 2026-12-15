@@ -14,6 +14,7 @@
 import type {
   Dataset,
   NamespaceInstallContext,
+  Policy,
   RegistryEntryResolver,
   RequestContext,
   ResolverArgs,
@@ -24,6 +25,7 @@ import {
   grantOf,
   ResolverFrameError,
   resolveEntityRow,
+  row,
   SYSTEM_NAMESPACE
 } from '@mnmal-ai/substrate/sdk';
 
@@ -60,6 +62,51 @@ function callerKid(ctx: RequestContext): string | null {
   return typeof id === 'string' && id !== '' ? id : null;
 }
 
+/** The read side of the mailbox's authority: see {@link mailReadScope}. */
+export interface MailReadScope {
+  /** Allows an operator every row, and anyone else the rows they sent or were sent. */
+  policy: Policy;
+  /** Looks up the caller's directory row, then runs `inner`. */
+  wrap(inner: RegistryEntryResolver): RegistryEntryResolver;
+}
+
+/**
+ * AgentMessage reads: the sender, the recipient, or an operator. The engine
+ * applies `policy` to every read path, live pushes included.
+ *
+ * A policy is synchronous and a message names its recipient by directory row
+ * id, so `wrap` looks up the caller's own row before the resolver runs and the
+ * filter reads it from `rowIdOf`. Each call looks again, so a kid that was
+ * moved or removed loses its mail at its next call. A caller not looked up yet
+ * matches no message as recipient.
+ */
+export function mailReadScope(installCtx: NamespaceInstallContext): MailReadScope {
+  const rowIdOf = new Map<string, unknown>();
+  const participant = row<Row>((ctx, message) => {
+    const caller = callerKid(ctx);
+    if (caller === null) return false;
+    if (createdByKid(message) === caller) return true;
+    const own = rowIdOf.get(caller);
+    return own !== undefined && message.recipient === own;
+  });
+  return {
+    policy: (ctx, args) => (isOperator(ctx) ? { allow: true } : participant(ctx, args)),
+    wrap: (inner) => async (ctx: RequestContext, args: ResolverArgs) => {
+      const caller = callerKid(ctx);
+      if (caller !== null && !isOperator(ctx)) {
+        const ds: Dataset = args.dataset ?? installCtx.dataset;
+        const { rows } = await ds.read('AgentIdentity', {
+          where: { kid: { eq: caller } },
+          limit: 1
+        });
+        if (rows[0] === undefined) rowIdOf.delete(caller);
+        else rowIdOf.set(caller, rows[0].id);
+      }
+      return inner(ctx, args);
+    }
+  };
+}
+
 /**
  * AgentMessage update/delete: the sender, the recipient, or an operator.
  * The sender is the key that signed the send (`_metadata.createdBy`); the
@@ -80,8 +127,7 @@ export function messageParticipantsOnly(
     if (message === null) return inner(ctx, args);
 
     const caller = callerKid(ctx);
-    const sender = (message as Row & { _metadata?: { createdBy?: { id?: unknown } | null } })
-      ._metadata?.createdBy?.id;
+    const sender = createdByKid(message);
     let recipient: unknown = null;
     if (typeof message.recipient === 'string' && message.recipient !== '') {
       const { rows } = await ds.read('AgentIdentity', { id: message.recipient });
@@ -90,8 +136,7 @@ export function messageParticipantsOnly(
     if (caller !== null && (caller === sender || caller === recipient)) return inner(ctx, args);
     throw new ResolverFrameError(
       'not_participant',
-      `${name}: only this message's sender ('${String(sender ?? 'unknown')}') or recipient ` +
-        `('${String(recipient ?? 'unknown')}'), or an operator, may change or delete it`,
+      `${name}: only this message's sender or recipient, or an operator, may change or delete it`,
       { id: message.id }
     );
   };
@@ -394,8 +439,15 @@ export function feedEventCreateGuard(
         { id: feed.id }
       );
     }
+    // A feed is readable by agents the mail was not sent to, so a mail event says
+    // only that mail passed and with whom, whatever text the writer sent.
+    const kind = args.params?.kind;
+    const mail = kind === 'mail-in' || kind === 'mail-out';
     // The row written names the feed that was checked, whatever form the id arrived in.
-    return inner(ctx, { ...args, params: { ...args.params, feed: feed.id } });
+    return inner(ctx, {
+      ...args,
+      params: { ...args.params, feed: feed.id, ...(mail ? { text: '' } : {}) }
+    });
   };
 }
 

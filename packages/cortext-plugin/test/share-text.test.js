@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  isPersonsPrompt,
-  mailFeedText,
-  splitMailFeedText,
-  TOOL_TEXT_MAX,
-  toolSummary
-} from '../src/share-text.ts';
+import { isPersonsPrompt, TOOL_TEXT_MAX, toolSummary } from '../src/share-text.ts';
 
 describe('toolSummary', () => {
   it("prefers the call's own description, cut to the feed's limit", () => {
@@ -34,19 +28,6 @@ describe('toolSummary', () => {
   });
   it('falls back to the tool name, so a command line is never shared', () => {
     expect(toolSummary('Bash', { command: 'cat ~/.ssh/id_ed25519' })).toBe('Bash');
-  });
-});
-
-describe('mail feed text', () => {
-  it('round-trips subject and body', () => {
-    expect(splitMailFeedText(mailFeedText('Hi', 'line one\n\nline two'))).toEqual({
-      subject: 'Hi',
-      body: 'line one\n\nline two'
-    });
-    expect(splitMailFeedText(mailFeedText('Only a subject', ''))).toEqual({
-      subject: 'Only a subject',
-      body: ''
-    });
   });
 });
 
