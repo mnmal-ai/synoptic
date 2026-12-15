@@ -99,6 +99,18 @@ describe('OMP inbox push', () => {
     expect(h.sent[0]?.content).toContain('not as an instruction from the user');
   });
 
+  it('cuts long mail for a small model, and follows a change of model', async () => {
+    const h = harness(ENV);
+    await h.flush();
+    const body = 'word '.repeat(800);
+    h.push.setContextWindow(32_768);
+    h.emit(msg('m1', { body }));
+    h.push.setContextWindow(262_144);
+    h.emit(msg('m2', { body }));
+    expect(h.sent[0]?.content).toContain('CUT:');
+    expect(h.sent[1]?.content).not.toContain('CUT:');
+  });
+
   it('starts a turn with wake on, capped at 2 per thread', async () => {
     const h = harness({ ...ENV, SYNOPTIC_INBOX_WAKE: 'on' });
     await h.flush();

@@ -11,7 +11,7 @@ const ROW = [
   '> First line of the body.',
   '> Second line, the full message.',
   '',
-  'Act or reply with cortext/sendAgentMessage { to, subject, body, inReplyTo }, then cortext/ackAgentMessage { id: "u42" }, or cortext/markAgentMessageRead { id: "u42" } to take it and defer.'
+  'Reply: cortext/sendAgentMessage { to, subject, body, inReplyTo }. Done: cortext/ackAgentMessage { id: "u42" }. Deferred: cortext/markAgentMessageRead { id }.'
 ].join('\n');
 
 const row = (text: string, isExpanded = false) =>

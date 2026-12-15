@@ -6,7 +6,7 @@ import { CLAIM_TTL_MS } from '../src/inbox-push.js';
 const KID = 'substrate-claude@Desk';
 const ENV = { SUBSTRATE_URL: 'https://h:3100', SUBSTRATE_AGENT_KEY_ID: KID };
 const ME = 'session:1a2b3c4d';
-const SESSION = '1a2b3c4d-0000-4000-8000-000000000000';
+const SESSION = '00000000-0000-4000-8000-00001a2b3c4d';
 const KEY = 'cortext/claimAgentMessage';
 
 const answer =
@@ -169,7 +169,7 @@ describe('the Stop check claims the mail it hands over', () => {
     const { reason } = JSON.parse(await stop(fetchImpl));
     expect(reason).toContain('uuid-1');
     expect(reason).not.toContain('are claimed for this session');
-    expect(reason).toContain('take it with cortext/claimAgentMessage');
+    expect(reason).toContain('claim it: cortext/claimAgentMessage');
   });
 
   it('a session with no id claims nothing', async () => {

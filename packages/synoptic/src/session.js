@@ -47,10 +47,10 @@
 export function shortSessionId(sessionId) {
   const s = String(sessionId ?? '').trim();
   if (s.length === 0) return null;
-  // UUID-shaped ids carry their entropy up front; anything else is truncated
-  // the same way rather than special-cased.
-  const head = s.replace(/-/g, '').slice(0, 8);
-  return head.length === 0 ? null : head;
+  // The end, not the start: ids that begin with a timestamp (UUIDv7) share their first characters
+  // when they are made close together. The end is random in those and in UUIDv4.
+  const tail = s.replace(/-/g, '').slice(-8);
+  return tail.length === 0 ? null : tail;
 }
 
 /** The stamp a session sends and claims with, or null without a session id. */

@@ -36,7 +36,7 @@ import { runColdStart, truncateToBudget } from '../../synoptic/src/cold-start.js
 import { readOrNull } from '../../synoptic/src/fs-safe.js';
 import { inboxStopNudge, promptHookContext } from '../../synoptic/src/inbox-hooks.js';
 import { projectSlug, sessionRoot } from '../../synoptic/src/scope.js';
-import { sessionInstance } from '../../synoptic/src/session.js';
+import { sessionInstance, shortSessionId } from '../../synoptic/src/session.js';
 import { parseMaxBytes, SESSION_START_BUDGET_MS } from '../../synoptic/src/session-start.js';
 import {
   buildCheckpoint,
@@ -61,6 +61,8 @@ export type OmpContext = {
   abort(): void;
   /** Pi's run mode: 'tui', 'rpc', 'json' or 'print'. */
   mode?: string;
+  /** The session's model. Pi documents `contextWindow` in tokens; a host without it gets whole mail. */
+  model?: { contextWindow?: number };
 };
 type BeforeAgentStart = { reason: 'prompt' | 'revive'; prompt?: string; systemPrompt: string[] };
 type SessionStop = { stop_hook_active: boolean };
@@ -249,6 +251,7 @@ export default function cortext(
     toolFinished() {},
     turnEnded() {},
     setInterrupt() {},
+    setContextWindow() {},
     stop() {}
   };
   let push = idle;
@@ -303,6 +306,8 @@ export default function cortext(
       if (ctx.mode !== 'print') startPush(ctx.sessionManager.getSessionId());
       // Hand the interrupt to the push bridge so urgent mail can cut the turn.
       push.setInterrupt(() => ctx.abort());
+      // Read at every turn, because the user can change the model in a session.
+      push.setContextWindow(ctx.model?.contextWindow);
       // A revived subagent's result is discarded.
       if (event.reason !== 'prompt') return undefined;
       const id = ctx.sessionManager.getSessionId();
@@ -390,7 +395,7 @@ export default function cortext(
             tasks.get(id) ?? null,
             cp,
             // Not the request: a Task title is readable by every agent in the namespace.
-            `${harness.toUpperCase()} session ${id.slice(0, 8)}`
+            `${harness.toUpperCase()} session ${shortSessionId(id)}`
           ),
         SAVE_TIMEOUT_MS,
         null

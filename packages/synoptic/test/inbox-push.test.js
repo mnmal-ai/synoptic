@@ -160,14 +160,59 @@ describe('renderPushRow', () => {
         '',
         '> line one\n> line two',
         '',
-        'Other sessions of this identity are shown the same mail. Before any action others can see ' +
-          '(a message to a person, a reply, a post, a push), take it with ' +
+        'Other sessions see this mail too. Before any action others can see, claim it: ' +
           'cortext/claimAgentMessage { id: "uuid-7", instance: "<your session stamp>" }. ' +
-          'A refusal with already_claimed means another session has it: do not act on it.',
-        'Act or reply with cortext/sendAgentMessage { to, subject, body, inReplyTo }, then ' +
-          'cortext/ackAgentMessage { id: "uuid-7" }, or cortext/markAgentMessageRead { id: "uuid-7" } to take it and defer.'
+          'If that is refused already_claimed, do not act on it.',
+        'Reply: cortext/sendAgentMessage { to, subject, body, inReplyTo }. Done: ' +
+          'cortext/ackAgentMessage { id: "uuid-7" }. Deferred: cortext/markAgentMessageRead { id }.'
       ].join('\n')
     );
+  });
+  it('shows a small model both ends of a long body, cut at word breaks', () => {
+    const body = `${'word '.repeat(800)}Please reply.`;
+    const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 32_768 });
+    const quoted = out
+      .split('\n')
+      .filter((l) => l.startsWith('> '))
+      .map((l) => l.slice(2));
+    expect(quoted).toHaveLength(3);
+    const [head = '', mark, tail = ''] = quoted;
+    expect(head.length + tail.length).toBeLessThanOrEqual(1500);
+    expect(head).toMatch(/^word .* word$/);
+    expect(tail).toMatch(/^word .* Please reply\.$/);
+    const missing = body.length - head.length - tail.length;
+    expect(mark).toBe(`[... ${missing} characters cut here ...]`);
+    expect(out).toContain(`CUT: ${missing} of ${body.length} characters are missing above.`);
+  });
+  it('tells a small model to read cut mail before the calls that answer or close it', () => {
+    const body = 'word '.repeat(800);
+    const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 32_768 });
+    const read = out.indexOf('cortext/getAgentMessage { id: "uuid-7" }');
+    expect(read).toBeGreaterThan(-1);
+    expect(read).toBeLessThan(out.indexOf('cortext/sendAgentMessage'));
+    expect(read).toBeLessThan(out.indexOf('cortext/ackAgentMessage'));
+  });
+  it('cuts one unbroken token at the limits, never inside a surrogate pair', () => {
+    const body = `${'x'.repeat(999)}😀${'y'.repeat(600)}😀${'z'.repeat(499)}`;
+    const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 8192 });
+    expect(out).toContain(`> ${'x'.repeat(999)}\n`);
+    expect(out).toContain(`\n> ${'z'.repeat(499)}\n`);
+    expect(out).toContain('CUT: 604 of 2102 characters are missing above.');
+  });
+  it.each([undefined, 0, 64_000, 262_144])(
+    'shows the whole body to a window of %s',
+    (contextWindow) => {
+      const body = 'word '.repeat(800);
+      const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow });
+      expect(out).toContain(`> ${body}`);
+      expect(out).not.toContain('CUT:');
+    }
+  );
+  it('leaves a short or missing body alone in a small window', () => {
+    for (const body of ['short', null])
+      expect(renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 8192 })).toBe(
+        renderPushRow({ ...WM, body }, 'cortext')
+      );
   });
   it('names the session stamp to claim with when the skin knows it', () => {
     expect(renderPushRow(WM, 'cortext', { instance: 'session:1a2b3c4d' })).toContain(

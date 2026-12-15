@@ -1413,12 +1413,13 @@ const MAIL_FIELDS_CLAIM = ["claimedBy", "claimedAt"];
 const CLAIM_TTL_MS = 6e5;
 /** Peer-supplied strings are cut to this many characters; the receiving server caps them too. */
 const PEER_TEXT_MAX = 256;
-/** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
-function cutPeerText(text) {
-	const cut = text.slice(0, PEER_TEXT_MAX);
+/** Cut to `max` UTF-16 units without leaving half of a surrogate pair. */
+function cutText(text, max) {
+	const cut = text.slice(0, max);
 	const last = cut.charCodeAt(cut.length - 1);
 	return last >= 55296 && last <= 56319 && text.length > cut.length ? cut.slice(0, -1) : cut;
 }
+const cutPeerText = (text) => cutText(text, PEER_TEXT_MAX);
 /**
 * The live claim another writer holds on a message, or null. `instance` is this session's own stamp:
 * its own claim is not "taken", and without a stamp nothing is, because the session could not tell
@@ -2952,8 +2953,8 @@ function projectWhere(slug) {
 function shortSessionId(sessionId) {
 	const s = String(sessionId ?? "").trim();
 	if (s.length === 0) return null;
-	const head = s.replace(/-/g, "").slice(0, 8);
-	return head.length === 0 ? null : head;
+	const tail = s.replace(/-/g, "").slice(-8);
+	return tail.length === 0 ? null : tail;
 }
 /** The stamp a session sends and claims with, or null without a session id. */
 function sessionInstance(sessionId) {

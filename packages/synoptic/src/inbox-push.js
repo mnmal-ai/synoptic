@@ -26,11 +26,36 @@ export const CLAIM_TTL_MS = 600_000;
 const PEER_TEXT_MAX = 256;
 const UNKNOWN_REMOTE = 'unknown remote sender';
 
-/** Cut to PEER_TEXT_MAX UTF-16 units without leaving half of a surrogate pair. */
-function cutPeerText(text) {
-  const cut = text.slice(0, PEER_TEXT_MAX);
+/** Cut to `max` UTF-16 units without leaving half of a surrogate pair. */
+function cutText(text, max) {
+  const cut = text.slice(0, max);
   const last = cut.charCodeAt(cut.length - 1);
   return last >= 0xd800 && last <= 0xdbff && text.length > cut.length ? cut.slice(0, -1) : cut;
+}
+
+const cutPeerText = (text) => cutText(text, PEER_TEXT_MAX);
+
+/** A model whose context window is smaller than this is shown only the two ends of long mail. */
+const SMALL_WINDOW_TOKENS = 64_000;
+const SHORT_HEAD_MAX = 1_000;
+const SHORT_TAIL_MAX = 500;
+const SHORT_BODY_MAX = SHORT_HEAD_MAX + SHORT_TAIL_MAX;
+
+/**
+ * The start and end of a body that is too long for a small window, each cut at a word or line break,
+ * and how many characters between them are missing. The end is kept because requests often come last.
+ */
+function shortBody(body) {
+  let head = cutText(body, SHORT_HEAD_MAX);
+  const end = Math.max(head.lastIndexOf(' '), head.lastIndexOf('\n'));
+  // Text with no break near the limit (one long token) is cut where the limit falls.
+  if (end > SHORT_HEAD_MAX / 2) head = head.slice(0, end);
+  let tail = body.slice(-SHORT_TAIL_MAX);
+  const start = tail.search(/[ \n]/);
+  if (start !== -1 && start < SHORT_TAIL_MAX / 2) tail = tail.slice(start + 1);
+  else if (/^[\udc00-\udfff]/.test(tail)) tail = tail.slice(1);
+  const missing = body.length - head.length - tail.length;
+  return { text: `${head}\n[... ${missing} characters cut here ...]\n${tail}`, missing };
 }
 
 /**
@@ -88,10 +113,9 @@ export function takenBy(m, instance, nowMs) {
 export function claimHow(ns, id, instance) {
   const stamp = typeof instance === 'string' && instance !== '' ? instance : '<your session stamp>';
   return (
-    `Other sessions of this identity are shown the same mail. Before any action others can see ` +
-    `(a message to a person, a reply, a post, a push), take it with ` +
+    `Other sessions see this mail too. Before any action others can see, claim it: ` +
     `${ns}/claimAgentMessage { id: "${id}", instance: "${stamp}" }. ` +
-    `A refusal with already_claimed means another session has it: do not act on it.`
+    `If that is refused already_claimed, do not act on it.`
   );
 }
 
@@ -197,17 +221,30 @@ function stripBodyControls(body) {
   return out;
 }
 
-/** The row appended to the session. "signed by": createdBy names the key, never who acted. */
+/**
+ * The row appended to the session. "signed by": createdBy names the key, never who acted.
+ * `contextWindow` is the model's window in tokens, where the harness tells the skin: a small one gets
+ * the two ends of a long body and how to read the rest. Unknown → the whole body.
+ */
 export function renderPushRow(
   m,
   ns = 'cortext',
-  { instance = /** @type {string | null} */ (null), nowMs = Date.now() } = {}
+  {
+    instance = /** @type {string | null} */ (null),
+    nowMs = Date.now(),
+    contextWindow = /** @type {number | undefined} */ (undefined)
+  } = {}
 ) {
   const at = m.createdAt ? ` · ${m.createdAt.slice(0, 10)}` : '';
+  const body = stripBodyControls(m.body);
+  // `> 0`: a harness that reports no size may report 0.
+  const small = contextWindow > 0 && contextWindow < SMALL_WINDOW_TOKENS;
+  const cut =
+    small && typeof body === 'string' && body.length > SHORT_BODY_MAX ? shortBody(body) : null;
   const sanitized = {
     ...m,
     subject: sanitizeText(m.subject),
-    body: stripBodyControls(m.body),
+    body: cut === null ? body : cut.text,
     from: sanitizeText(m.from),
     external: m.external ? { ...m.external, domain: sanitizeText(m.external.domain) } : null,
     tags: Array.isArray(m.tags) ? m.tags.map(sanitizeText) : m.tags
@@ -230,11 +267,17 @@ export function renderPushRow(
       ? [
           own === null
             ? claimHow(ns, m.id, instance)
-            : `Claimed for this session (${instance}) until ${own}: other sessions of this identity are told it is taken. ` +
-              `To act on it after that, claim it again first with ${ns}/claimAgentMessage { id: "${m.id}", instance: "${instance}" }, ` +
-              'and leave it if that is refused already_claimed.',
-          `Act or reply with ${ns}/sendAgentMessage { to, subject, body, inReplyTo }, then ` +
-            `${ns}/ackAgentMessage { id: "${m.id}" }, or ${ns}/markAgentMessageRead { id: "${m.id}" } to take it and defer.`
+            : `Claimed for this session (${instance}) until ${own}. After that, claim it again before you act: ` +
+              `${ns}/claimAgentMessage { id, instance }. If that is refused already_claimed, do not act on it.`,
+          ...(cut === null
+            ? []
+            : [
+                `CUT: ${cut.missing} of ${body.length} characters are missing above. Next step: read all of it with ` +
+                  `${ns}/getAgentMessage { id: "${m.id}" }. Do not reply, ack or mark it read before that, ` +
+                  'even if the part you see asks for nothing. Then:'
+              ]),
+          `Reply: ${ns}/sendAgentMessage { to, subject, body, inReplyTo }. Done: ` +
+            `${ns}/ackAgentMessage { id: "${m.id}" }. Deferred: ${ns}/markAgentMessageRead { id }.`
         ]
       : [
           `Taken by ${taken.by} (self-reported) until ${taken.until}: another session of this identity is ` +

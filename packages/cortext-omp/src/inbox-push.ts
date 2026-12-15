@@ -59,6 +59,8 @@ export type InboxPush = {
   turnEnded(): void;
   /** The host hands the interrupt it captured from a handler's context. */
   setInterrupt(fn: Interrupt | null): void;
+  /** The current model's context window in tokens, or undefined when the host does not say. */
+  setContextWindow(tokens: number | undefined): void;
   /** Tears the watcher down. */
   stop(): void;
 };
@@ -118,6 +120,7 @@ export function startInboxPush(
       toolFinished() {},
       turnEnded() {},
       setInterrupt() {},
+      setContextWindow() {},
       stop() {}
     };
   }
@@ -142,13 +145,15 @@ export function startInboxPush(
   let busy = false;
   let toolsInFlight = 0;
   let interrupt: Interrupt | null = null;
+  let contextWindow: number | undefined;
   let disposed = false;
   // Ids that already preempted, so a reconnect snapshot re-sending a row acts once.
   const acted = new Set<string>();
   type Pending = { m: WatchMessage; cancel: () => void };
   const pending = new Map<string, Pending>();
 
-  const row = (m: WatchMessage) => renderPushRow(m, ns, { instance, nowMs: deps.now() });
+  const row = (m: WatchMessage) =>
+    renderPushRow(m, ns, { instance, nowMs: deps.now(), contextWindow });
 
   /** Interrupt the running turn, then queue the mail to resume it. */
   const preempt = (m: WatchMessage): void => {
@@ -299,6 +304,9 @@ export function startInboxPush(
     /** The host hands the interrupt it captured from a handler's context. */
     setInterrupt(fn: Interrupt | null) {
       interrupt = fn;
+    },
+    setContextWindow(tokens: number | undefined) {
+      contextWindow = tokens;
     },
     stop() {
       disposed = true;
