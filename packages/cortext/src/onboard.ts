@@ -343,7 +343,8 @@ function buildBody(namespace: string, retention: number): OnboardBody {
         ]
       },
       AgentMessage: {
-        purpose: 'Durable agent-to-agent mail (1:1 + cohort fan-out)',
+        purpose:
+          'Durable agent-to-agent mail (1:1 + cohort fan-out). Readable by its sender, its recipient and operators; for anyone else the row does not exist',
         fields: {
           id: 'auto-generated',
           recipient:

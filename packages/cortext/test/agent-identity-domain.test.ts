@@ -159,9 +159,15 @@ describe('AgentIdentity.domain', () => {
       }
     });
     expect(sent.errors).toBeUndefined();
-    const env = await call(server, OPERATOR, '/substrate/v1/query', {
-      [`${NS}/AgentMessage`]: { params: {}, fields: { recipient: true } }
-    });
+    const env = await call(
+      server,
+      OPERATOR,
+      '/substrate/v1/query',
+      {
+        [`${NS}/AgentMessage`]: { params: {}, fields: { recipient: true } }
+      },
+      ['read', 'mutate', 'admin']
+    );
     expect(env.data[`${NS}/AgentMessage`]).toEqual([{ recipient: b }]);
   });
 
@@ -190,9 +196,15 @@ describe('AgentIdentity.domain', () => {
       }
     });
     expect(sent.errors).toBeUndefined();
-    const env = await call(server, OPERATOR, '/substrate/v1/query', {
-      [`${NS}/AgentMessage`]: { params: {}, fields: { recipient: true } }
-    });
+    const env = await call(
+      server,
+      OPERATOR,
+      '/substrate/v1/query',
+      {
+        [`${NS}/AgentMessage`]: { params: {}, fields: { recipient: true } }
+      },
+      ['read', 'mutate', 'admin']
+    );
     const recipients = (env.data[`${NS}/AgentMessage`] as Array<{ recipient: string }>)
       .map((m) => m.recipient)
       .sort();
@@ -230,12 +242,18 @@ describe('AgentMessage delivery fields', () => {
         fields: { id: true }
       }
     });
-    const env = await call(server, OPERATOR, '/substrate/v1/query', {
-      [`${NS}/AgentMessage`]: {
-        params: {},
-        fields: { deliveryAttempts: true }
-      }
-    });
+    const env = await call(
+      server,
+      OPERATOR,
+      '/substrate/v1/query',
+      {
+        [`${NS}/AgentMessage`]: {
+          params: {},
+          fields: { deliveryAttempts: true }
+        }
+      },
+      ['read', 'mutate', 'admin']
+    );
     expect(env.data[`${NS}/AgentMessage`]).toEqual([{ deliveryAttempts: 0 }]);
   });
 

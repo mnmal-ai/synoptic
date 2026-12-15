@@ -27,6 +27,8 @@
  *
  * The sender remains `_metadata.createdBy` (server-stamped from the signed
  * principal; spec §3) — fan-out does not change the trust model.
+ *
+ * Reads are limited to the sender, the recipient and operators (`mailReadScope`).
  */
 
 import type {
@@ -56,7 +58,7 @@ import {
   resolveIdentity,
   updateResolver
 } from '@mnmal-ai/substrate/sdk';
-import { isLocalIdentity, messageParticipantsOnly } from './participants.js';
+import { isLocalIdentity, mailReadScope, messageParticipantsOnly } from './participants.js';
 import { BODY_MAX_BYTES, SUBJECT_MAX_CHARS } from './relay/deliver.js';
 import { peerFor, peerUnavailable } from './relay/outbox.js';
 
@@ -489,8 +491,8 @@ async function loadAsRecipient(
   if (actor.id !== identityRow.kid) {
     throw new ResolverFrameError(
       'not_recipient',
-      `${name}: only the recipient ('${String(identityRow.kid)}') may transition this message`,
-      { recipient: identityRow.kid }
+      `${name}: only the recipient may transition this message`,
+      { id: message.id }
     );
   }
 
@@ -643,11 +645,12 @@ export function installMailboxMutations(
   // Same layering defineNamespace applies to autoCRUD types: plugin policy
   // composed over the type policy. mailboxWriteGuard keeps its create branch
   // as the second line of defence for any path that re-registers the verb.
-  const writePolicy: Policy =
-    ctx.pluginPolicy === undefined ? mailboxWriteGuard : and(ctx.pluginPolicy, mailboxWriteGuard);
+  const scope = mailReadScope(ctx);
+  const guard = and(mailboxWriteGuard, scope.policy);
+  const writePolicy: Policy = ctx.pluginPolicy === undefined ? guard : and(ctx.pluginPolicy, guard);
 
   ctx.registry.register(TYPE, {
-    resolver: listResolver(TYPE, ctx.dataset, { fields }),
+    resolver: scope.wrap(listResolver(TYPE, ctx.dataset, { fields })),
     kind: 'type',
     policy: writePolicy,
     fields,
@@ -657,7 +660,7 @@ export function installMailboxMutations(
   });
 
   ctx.registry.register(`get${TYPE}`, {
-    resolver: getResolver(TYPE, ctx.dataset),
+    resolver: scope.wrap(getResolver(TYPE, ctx.dataset)),
     kind: 'mutation',
     verb: 'get',
     params: { id: field.string() },
@@ -669,10 +672,12 @@ export function installMailboxMutations(
   ctx.registry.register(`update${TYPE}`, {
     // Field allow-list in the policy; WHO may archive or retag in the wrapper,
     // which reads the row.
-    resolver: messageParticipantsOnly(
-      ctx,
-      `update${TYPE}`,
-      updateResolver(TYPE, ctx.dataset, ctx.edges, { fields })
+    resolver: scope.wrap(
+      messageParticipantsOnly(
+        ctx,
+        `update${TYPE}`,
+        updateResolver(TYPE, ctx.dataset, ctx.edges, { fields })
+      )
     ),
     kind: 'mutation',
     verb: 'update',
@@ -685,10 +690,12 @@ export function installMailboxMutations(
   });
 
   ctx.registry.register(`delete${TYPE}`, {
-    resolver: messageParticipantsOnly(
-      ctx,
-      `delete${TYPE}`,
-      deleteResolver(TYPE, ctx.dataset, ctx.edges, { policy: writePolicy })
+    resolver: scope.wrap(
+      messageParticipantsOnly(
+        ctx,
+        `delete${TYPE}`,
+        deleteResolver(TYPE, ctx.dataset, ctx.edges, { policy: writePolicy })
+      )
     ),
     kind: 'mutation',
     verb: 'delete',
@@ -725,7 +732,8 @@ export function installMailboxMutations(
   // custom mutations so verb-keyed posture policies (deny writes, deny
   // updates) compose over the mailbox exactly as over autoCRUD.
   ctx.registry.register('sendAgentMessage', {
-    resolver: sendResolver(ctx, createMessage, relay),
+    // Wrapped, so a recipient's `inReplyTo` finds the message it answers.
+    resolver: scope.wrap(sendResolver(ctx, createMessage, relay)),
     kind: 'mutation',
     verb: 'create',
     // inReplyTo takes the type's own reference def, so an `act` sketch can name the

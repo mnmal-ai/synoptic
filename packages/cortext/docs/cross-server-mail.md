@@ -27,7 +27,8 @@ namespace, so no namespace of yours may use that name. Without `mailDomain` the 
 nothing, and an agent that tries to mail a peer's agent is told so.
 
 Also set `auth.reads` to `"identity"` (see the README). A server that answers reads without a key
-lets anyone read the mail it receives, and it logs a warning at start when it has a peer.
+fails its peers' open-reads check, so they hold mail for it, and it logs a warning at start when it
+has a peer. On cortext 2.6.3 or earlier it also lets anyone read the mail it receives.
 
 ### 2. Keys, in both directions
 

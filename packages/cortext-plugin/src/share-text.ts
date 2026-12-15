@@ -24,19 +24,6 @@ function urlHost(url: string): string {
   return authority.slice(authority.lastIndexOf('@') + 1).replace(/:\d*$/, '');
 }
 
-/** A mail feed event's text: subject, a blank line, then the body. */
-export function mailFeedText(subject: string, body: string): string {
-  return body ? `${subject}\n\n${body}` : subject;
-}
-
-/** Reads a mail feed event's text back into its subject and body. */
-export function splitMailFeedText(text: string): { subject: string; body: string } {
-  const at = text.indexOf('\n\n');
-  return at < 0
-    ? { subject: text, body: '' }
-    : { subject: text.slice(0, at), body: text.slice(at + 2) };
-}
-
 /**
  * Whether a submitted prompt is the person's own words: typed at the prompt or sent from their
  * phone, never a slash command, a hidden prompt, a plugin's wake-up or a peer's message.

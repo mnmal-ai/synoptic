@@ -150,8 +150,7 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
       ]
     }
   });
-  if (!m.fromSelf)
-    await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external), m.subject, m.body ?? '');
+  if (!m.fromSelf) await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external));
   await update($, DELIVERED, (prev) => [...(prev ?? []), m.id].slice(-500));
   await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt)); // never moves back
   if (m.fromSelf || !b.interactive) return;
@@ -306,7 +305,7 @@ export const register: Register = (on) => {
       if (mailLine && !ran.deny && !(ran as { isError?: boolean }).isError) {
         $.ui.log(mailLine);
         const sent = parseMailSend(e.tool, e);
-        if (sent) await shareMail(share, $, 'out', sent.to, sent.subject, sent.body);
+        if (sent) await shareMail(share, $, 'out', sent.to);
       }
       return ran;
     } finally {

@@ -449,7 +449,12 @@ async function bounce(
     },
     ctx: {
       ...makeCtx(ns, 'mutate'),
-      identity: { kind: 'system', id: RELAY_ACTOR.id, grants: { [ns]: ['read', 'mutate'] } }
+      // `admin`: the bounce replies to a message the relay neither sent nor received.
+      identity: {
+        kind: 'system',
+        id: RELAY_ACTOR.id,
+        grants: { [ns]: ['read', 'mutate', 'admin'] }
+      }
     }
   });
   const refused = envelope.errors?.[0];

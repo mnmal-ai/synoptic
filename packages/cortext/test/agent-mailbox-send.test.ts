@@ -125,11 +125,12 @@ async function mutateAnon(
   });
 }
 
+/** Reads as an operator, who sees every agent's mail. */
 async function query(server: MemorySubstrateServer, payload: unknown): Promise<SubstrateResponse> {
   return server.inject({
     method: 'POST',
     path: '/substrate/v1/query',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: operatorBearer('operator@Host') },
     body: Buffer.from(JSON.stringify(payload))
   });
 }

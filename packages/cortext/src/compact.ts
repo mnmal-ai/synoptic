@@ -18,6 +18,7 @@
 
 import type {
   EngineHandle,
+  Identity,
   PluginRouteContext,
   PluginRouter,
   SubstrateRequest
@@ -89,6 +90,16 @@ function supersededIds(d: DecisionRow): string[] {
   return [];
 }
 
+/**
+ * The maintenance actor. `admin`, because it reads and archives other agents'
+ * acked mail, which only an operator may.
+ */
+const compactIdentity = (ns: string): Identity => ({
+  kind: 'system',
+  id: 'cortext:compact',
+  grants: { [ns]: ['read', 'mutate', 'admin'] }
+});
+
 async function mutateBatch(
   engine: EngineHandle,
   ns: string,
@@ -114,11 +125,7 @@ async function mutateBatch(
     // maintenance actor, not a participant.
     ctx: {
       ...makeCtx(ns, 'mutate'),
-      identity: {
-        kind: 'system',
-        id: 'cortext:compact',
-        grants: { [ns]: ['read', 'mutate', 'admin'] }
-      }
+      identity: compactIdentity(ns)
     }
   });
   // Surface envelope errors loudly — swallowing them here would let a
@@ -249,7 +256,8 @@ export async function runCompact(
       },
       limit: MAX_COMPACT_SCAN
     },
-    ['id']
+    ['id'],
+    compactIdentity(ns)
   );
 
   if (!dryRun) {

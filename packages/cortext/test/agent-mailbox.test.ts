@@ -51,9 +51,9 @@ async function setup(): Promise<{
   };
 }
 
-function bearer(sub: string): string {
+function bearer(sub: string, capabilities = ['read', 'mutate']): string {
   return `Bearer ${signHs256(
-    { sub, exp: Math.floor(Date.now() / 1000) + 3600, capabilities: ['read', 'mutate'] },
+    { sub, exp: Math.floor(Date.now() / 1000) + 3600, capabilities },
     'test-secret',
     { kid: 'test' }
   )}`;
@@ -72,11 +72,15 @@ async function mutateAs(
   });
 }
 
+/** Reads as an operator, who sees every agent's mail. */
 async function query(server: MemorySubstrateServer, payload: unknown): Promise<SubstrateResponse> {
   return server.inject({
     method: 'POST',
     path: '/substrate/v1/query',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      authorization: bearer('operator@host-a', ['read', 'mutate', 'admin'])
+    },
     body: Buffer.from(JSON.stringify(payload))
   });
 }

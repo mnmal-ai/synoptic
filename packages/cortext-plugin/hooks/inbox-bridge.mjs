@@ -711,21 +711,6 @@ function urlHost(url) {
 	const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\\]*)/i.exec(url)?.[1] ?? "";
 	return authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, "");
 }
-/** A mail feed event's text: subject, a blank line, then the body. */
-function mailFeedText(subject, body) {
-	return body ? `${subject}\n\n${body}` : subject;
-}
-/** Reads a mail feed event's text back into its subject and body. */
-function splitMailFeedText(text) {
-	const at = text.indexOf("\n\n");
-	return at < 0 ? {
-		subject: text,
-		body: ""
-	} : {
-		subject: text.slice(0, at),
-		body: text.slice(at + 2)
-	};
-}
 /**
 * Whether a submitted prompt is the person's own words: typed at the prompt or sent from their
 * phone, never a slash command, a hidden prompt, a plugin's wake-up or a peer's message.
@@ -1007,7 +992,7 @@ async function setSharing(p, $, on) {
 		enqueue(p, $, async () => {
 			p.feed = void 0;
 		});
-		return `Sharing is on for ${p.instance}. Your prompts, replies, tool names and mail (never tool output) go to Substrate, where any agent with read access can see them. Viewers can only watch. Turn it off with /cortext-share off.`;
+		return `Sharing is on for ${p.instance}. Your prompts, replies, tool names and who you exchange mail with (never mail text or tool output) go to Substrate, where any agent with read access can see them. Viewers can only watch. Turn it off with /cortext-share off.`;
 	}
 	enqueue(p, $, async () => {
 		const id = p.feed ?? await findFeed(p, $);
@@ -1090,30 +1075,22 @@ async function drawSession(p, $, e) {
 	const feed = await read($, watched);
 	const shown = await read($, events);
 	const said = await read($, shareNote);
-	const opened = await read($, openMail);
 	const now = await $.clock.now();
 	const room = Math.max(3, (e.viewport?.rows ?? 40) - 6);
 	const picked = list.find((f) => f.id === feed);
 	const owner = splitKid(picked ? ownerOf(picked) : "");
 	const step = (ev) => {
 		const key = `ev-${ev.step}`;
-		if (ev.kind === "mail-in" || ev.kind === "mail-out") {
-			const { subject, body } = splitMailFeedText(ev.text);
-			const id = `feed-${feed}-${ev.step}`;
-			return mailCard(els, e.surface, {
-				key,
-				dir: ev.kind === "mail-in" ? "in" : "out",
-				peer: ev.tool ?? "someone",
-				when: "",
-				subject,
-				body,
-				isOpen: opened.includes(id),
-				onToggle: () => update($, openMail, (prev) => {
-					const ids = prev ?? [];
-					return ids.includes(id) ? ids.filter((n) => n !== id) : [...ids, id].slice(-200);
-				})
-			});
-		}
+		if (ev.kind === "mail-in" || ev.kind === "mail-out") return mailCard(els, e.surface, {
+			key,
+			dir: ev.kind === "mail-in" ? "in" : "out",
+			peer: ev.tool ?? "someone",
+			when: "",
+			subject: "Mail text is not shared",
+			body: "",
+			isOpen: false,
+			onToggle: () => {}
+		});
 		if (ev.kind === "tool") return el(Box, {
 			key,
 			paddingLeft: e.surface === "terminal" ? 2 : 14
@@ -1184,9 +1161,12 @@ async function startShare(p, $, cwd) {
 async function shareToolCall(p, $, tool, input) {
 	await publish(p, $, "tool", toolSummary(tool, input), tool);
 }
-/** Called from the bridge for mail it delivered and mail this session sent. */
-async function shareMail(p, $, dir, peer, subject, body) {
-	await publish(p, $, dir === "in" ? "mail-in" : "mail-out", mailFeedText(subject, body), peer);
+/**
+* Called from the bridge for mail it delivered and mail this session sent. A feed is readable by
+* agents the mail was not for, so it carries the peer's name and no subject or body.
+*/
+async function shareMail(p, $, dir, peer) {
+	await publish(p, $, dir === "in" ? "mail-in" : "mail-out", "", peer);
 }
 /** Called from the bridge's main-thread turn.complete hook. */
 async function shareReply(p, $, answer) {
@@ -2330,7 +2310,7 @@ async function deliver(b, $, m) {
 			})
 		}]
 	} });
-	if (!m.fromSelf) await shareMail(b.share, $, "in", mailPeerLabel(m.from, m.external), m.subject, m.body ?? "");
+	if (!m.fromSelf) await shareMail(b.share, $, "in", mailPeerLabel(m.from, m.external));
 	await update($, DELIVERED, (prev) => [...prev ?? [], m.id].slice(-500));
 	await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt));
 	if (m.fromSelf || !b.interactive) return;
@@ -2459,7 +2439,7 @@ const register = (on) => {
 			if (mailLine && !ran.deny && !ran.isError) {
 				$.ui.log(mailLine);
 				const sent = parseMailSend(e.tool, e);
-				if (sent) await shareMail(share, $, "out", sent.to, sent.subject, sent.body);
+				if (sent) await shareMail(share, $, "out", sent.to);
 			}
 			return ran;
 		} finally {

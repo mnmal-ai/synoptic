@@ -784,7 +784,7 @@ describe('warnOwnOpenReads', () => {
     const seen: string[] = [];
     expect(await warnOwnOpenReads(rt, OPEN, (m) => seen.push(m))).toBe(true);
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toContain('readable without a key');
+    expect(seen[0]).toContain('answers reads without a key');
     // Silent when reads need a key, or when there is no peer.
     expect(await warnOwnOpenReads(rt, GATED, (m) => seen.push(m))).toBe(false);
     await ds.tombstone('MailPeer', ['peer', 'peer-two']);
@@ -833,7 +833,9 @@ describe('sync wiring', () => {
       systemActor: 'test'
     });
     cleanup.push(() => composed.stop());
-    expect(warnings().filter((w) => w.includes('readable without a key'))).toHaveLength(expected);
+    expect(warnings().filter((w) => w.includes('answers reads without a key'))).toHaveLength(
+      expected
+    );
   });
 
   it('starts, reporting the failure, when the start-time open-reads check cannot read', async () => {

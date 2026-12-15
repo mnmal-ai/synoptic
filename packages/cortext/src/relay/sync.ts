@@ -192,7 +192,7 @@ export async function syncPeers(rt: RelayRuntime): Promise<void> {
 
 /**
  * At start: warn once when this server answers reads without a key and has a mail peer, since
- * mail received here is then readable without a key. Whether it warned.
+ * a peer's open-reads check then holds its mail for this server. Whether it warned.
  */
 export async function warnOwnOpenReads(
   rt: RelayRuntime,
@@ -202,7 +202,7 @@ export async function warnOwnOpenReads(
   if (auth.reads !== 'open') return false;
   if ((await coordinator(rt).read('MailPeer', { limit: 1 })).rows.length === 0) return false;
   warn(
-    'cortext relay: this server answers reads without a key (auth.reads is open) and has mail peers, so mail received here is readable without a key'
+    'cortext relay: this server answers reads without a key (auth.reads is open) and has mail peers, which refuse to send mail to a server that does'
   );
   return true;
 }

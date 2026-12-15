@@ -109,7 +109,7 @@ export function createCortextPlugin(
           const error = err instanceof Error ? err.message : String(err);
           ctx.metric('cortext.mail_open_reads_check_failed', { error });
           console.warn(
-            `cortext relay: could not check at start whether mail received here is readable without a key: ${error}`
+            `cortext relay: could not check at start whether this server answers reads without a key while it has mail peers: ${error}`
           );
         });
       }
