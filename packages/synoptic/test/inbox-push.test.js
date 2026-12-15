@@ -168,20 +168,36 @@ describe('renderPushRow', () => {
       ].join('\n')
     );
   });
-  it('shows a small model the start of a long body, and how to read the rest', () => {
-    const long = { ...WM, body: 'word '.repeat(800) };
-    const out = renderPushRow(long, 'cortext', { contextWindow: 32_768 });
-    const quoted = out.split('\n').find((l) => l.startsWith('> ')) ?? '';
-    expect(quoted.length).toBeLessThanOrEqual(1502);
-    expect(quoted.endsWith('word')).toBe(true);
-    expect(out).toContain('CUT: this is the first 1499 of 4000 characters.');
-    expect(out).toContain('cortext/getAgentMessage { id: "uuid-7" }');
+  it('shows a small model both ends of a long body, cut at word breaks', () => {
+    const body = `${'word '.repeat(800)}Please reply.`;
+    const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 32_768 });
+    const quoted = out
+      .split('\n')
+      .filter((l) => l.startsWith('> '))
+      .map((l) => l.slice(2));
+    expect(quoted).toHaveLength(3);
+    const [head = '', mark, tail = ''] = quoted;
+    expect(head.length + tail.length).toBeLessThanOrEqual(1500);
+    expect(head).toMatch(/^word .* word$/);
+    expect(tail).toMatch(/^word .* Please reply\.$/);
+    const missing = body.length - head.length - tail.length;
+    expect(mark).toBe(`[... ${missing} characters cut here ...]`);
+    expect(out).toContain(`CUT: ${missing} of ${body.length} characters are missing above.`);
   });
-  it('cuts one unbroken token at the limit, never inside a surrogate pair', () => {
-    const body = `${'x'.repeat(1499)}😀${'y'.repeat(500)}`;
+  it('tells a small model to read cut mail before the calls that answer or close it', () => {
+    const body = 'word '.repeat(800);
+    const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 32_768 });
+    const read = out.indexOf('cortext/getAgentMessage { id: "uuid-7" }');
+    expect(read).toBeGreaterThan(-1);
+    expect(read).toBeLessThan(out.indexOf('cortext/sendAgentMessage'));
+    expect(read).toBeLessThan(out.indexOf('cortext/ackAgentMessage'));
+  });
+  it('cuts one unbroken token at the limits, never inside a surrogate pair', () => {
+    const body = `${'x'.repeat(999)}😀${'y'.repeat(600)}😀${'z'.repeat(499)}`;
     const out = renderPushRow({ ...WM, body }, 'cortext', { contextWindow: 8192 });
-    expect(out).toContain(`> ${'x'.repeat(1499)}\n`);
-    expect(out).toContain('CUT: this is the first 1499 of 2001 characters.');
+    expect(out).toContain(`> ${'x'.repeat(999)}\n`);
+    expect(out).toContain(`\n> ${'z'.repeat(499)}\n`);
+    expect(out).toContain('CUT: 604 of 2102 characters are missing above.');
   });
   it.each([undefined, 0, 64_000, 262_144])(
     'shows the whole body to a window of %s',

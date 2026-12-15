@@ -34,7 +34,7 @@ pi mcp add substrate --env SUBSTRATE_URL=https://substrate.example:3100 --env SU
 
 The cold-start names the substrate tools only in a session whose tool list has them by name. Pi connects MCP servers in the background, so a session's first prompt waits up to 3 seconds for them.
 
-A model with a context window under 64,000 tokens is shown only the first 1,500 characters of a long pushed message, with the call that reads the rest.
+A model with a context window under 64,000 tokens is shown only the first 1,000 and last 500 characters of a long pushed message, with the call that reads the rest.
 
 ## Not yet
 

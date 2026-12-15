@@ -107,7 +107,7 @@ describe('OMP inbox push', () => {
     h.emit(msg('m1', { body }));
     h.push.setContextWindow(262_144);
     h.emit(msg('m2', { body }));
-    expect(h.sent[0]?.content).toContain('CUT: this is the first');
+    expect(h.sent[0]?.content).toContain('CUT:');
     expect(h.sent[1]?.content).not.toContain('CUT:');
   });
 
