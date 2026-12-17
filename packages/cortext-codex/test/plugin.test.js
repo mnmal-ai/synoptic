@@ -88,9 +88,9 @@ async function fixture(t) {
   return { requests, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-function runArtifact(path, cwd, input, env = isolatedEnv()) {
+function runArtifact(path, cwd, input, env = isolatedEnv(), args = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, path)], { cwd, env, stdio: 'pipe' });
+    const child = spawn(process.execPath, [join(ROOT, path), ...args], { cwd, env, stdio: 'pipe' });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {
@@ -463,4 +463,40 @@ test('a symlinked .codex directory or settings file is refused', () => {
   mkdirSync(join(cwd, '.codex'));
   symlinkSync(join(elsewhere, 'real', 'cortext.local.json'), join(cwd, CONFIG_PATH));
   assert.throws(() => loadConfig(cwd, {}), /regular file/);
+});
+
+test('bundled idle notifier retries only the failed destination and signs reads only', async (t) => {
+  const { requests, url } = await fixture(t);
+  const cwd = workspace({ SUBSTRATE_URL: url });
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const adapter = join(cwd, 'local-adapter');
+  const retry = join(cwd, 'retry-adapter');
+  const script = `#!${process.execPath}
+import { readFileSync } from 'node:fs';
+const { messages } = JSON.parse(readFileSync(0, 'utf8'));
+if (messages.length !== 1 || messages[0].shortId !== 42) process.exit(1);
+console.log(JSON.stringify({ accepted: [messages[0].id] }));
+`;
+  writeFileSync(adapter, script, { mode: 0o700 });
+  const run = () =>
+    runArtifact('bin/inbox-notify.mjs', cwd, '', isolatedEnv({ XDG_STATE_HOME: cwd }), [
+      adapter,
+      retry
+    ]);
+  const first = await run();
+  assert.equal(first.code, 1);
+  assert.match(first.stdout, /notifier 1 accepted 1/);
+  assert.match(first.stdout, /notifier 2 accepted 0, deferred 1/);
+  writeFileSync(retry, script, { mode: 0o700 });
+  const second = await run();
+  assert.equal(second.code, 0);
+  assert.doesNotMatch(second.stdout, /notifier 1/);
+  assert.match(second.stdout, /notifier 2 accepted 1/);
+  assert.doesNotMatch(first.stdout + first.stderr + second.stdout + second.stderr, /pinned spec/);
+  assert.ok(requests.length >= 4);
+  for (const r of requests) {
+    assert.equal(r.url, '/substrate/v1/query');
+    const payload = JSON.parse(Buffer.from(r.authorization.split('.')[1], 'base64url'));
+    assert.deepEqual(payload.capabilities, ['read']);
+  }
 });
