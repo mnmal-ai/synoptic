@@ -9218,6 +9218,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 		return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs;
 	};
 	const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+	const sentAt = (row) => Date.parse(row._metadata?.createdAt) || 0;
 	const client = new SubstrateClient({
 		endpoint: env.SUBSTRATE_URL,
 		fetch: fetchImpl,
@@ -9256,8 +9257,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 					});
 				}
 				const rows = isObj(event.data) ? event.data[key] : void 0;
-				if (Array.isArray(rows)) for (const row of rows) {
-					if (!isObj(row)) continue;
+				if (Array.isArray(rows)) for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
 					const m = toMsg(row);
 					if (m.held || isNewer(row)) emit(m);
 				}
@@ -9381,6 +9381,7 @@ function startInboxPush(send, access, deps = {
 	let interrupt = null;
 	let contextWindow;
 	let disposed = false;
+	let waking = null;
 	const acted = /* @__PURE__ */ new Set();
 	const pending = /* @__PURE__ */ new Map();
 	const row = (m) => renderPushRow(m, ns, {
@@ -9440,7 +9441,14 @@ function startInboxPush(send, access, deps = {
 				return;
 			}
 		}
-		const triggerTurn = knobs.wake && wakes.take(m, deps.now());
+		let triggerTurn = knobs.wake;
+		if (triggerTurn && !busy && waking === null) {
+			triggerTurn = wakes.take(m, deps.now());
+			if (triggerTurn) waking = m.id;
+		}
+		const notSent = () => {
+			if (waking === m.id) waking = null;
+		};
 		const deliver = (shown) => {
 			try {
 				send({
@@ -9451,6 +9459,7 @@ function startInboxPush(send, access, deps = {
 				markDelivered();
 			} catch {
 				delivered.delete(m.id);
+				notSent();
 			}
 		};
 		if (instance === null || !(busy || triggerTurn)) {
@@ -9465,7 +9474,7 @@ function startInboxPush(send, access, deps = {
 			instance
 		}).then(({ outcome }) => {
 			if (signal.aborted || disposed) return;
-			if (outcome === "taken" || outcome === "done") return;
+			if (outcome === "taken" || outcome === "done") return notSent();
 			deliver(outcome === "won" ? {
 				...m,
 				claimedBy: instance,
@@ -9473,7 +9482,7 @@ function startInboxPush(send, access, deps = {
 			} : m);
 		});
 	};
-	const since = new Date(deps.now()).toISOString();
+	const since = new Date(access.queued && knobs.wake ? 0 : deps.now()).toISOString();
 	let crashes = 0;
 	const run = () => {
 		let wentLive = false;
@@ -9499,6 +9508,7 @@ function startInboxPush(send, access, deps = {
 		/** The host reports a turn starting. */
 		turnStarted() {
 			busy = true;
+			waking = null;
 			toolsInFlight = 0;
 		},
 		/** The host reports a tool starting. */
@@ -9643,16 +9653,23 @@ function cortext(pi, env = process.env, harness = "omp") {
 		stop() {}
 	};
 	let push = idle;
-	const startPush = (sessionId) => {
-		if (push !== idle) return;
-		try {
+	let reloaded = false;
+	const startPush = (ctx) => {
+		if (push === idle) try {
 			const send = pi.sendMessage?.bind(pi);
 			if (send) push = startInboxPush(send, {
 				...access(env),
-				instance: sessionInstance(sessionId)
+				instance: sessionInstance(ctx.sessionManager.getSessionId()),
+				queued: ctx.mode === "tui" && !reloaded
 			});
 		} catch {}
+		push.setInterrupt(() => ctx.abort());
+		push.setContextWindow(ctx.model?.contextWindow);
 	};
+	pi.on("session_start", (event, ctx) => {
+		reloaded = event.reason === "reload";
+		if (harness === "pi" && ctx.mode === "tui" && !reloaded && readInboxKnobs(env).wake) startPush(ctx);
+	});
 	pi.on("agent_start", () => push.turnStarted());
 	pi.on("agent_end", () => push.turnEnded());
 	pi.on("tool_execution_start", () => push.toolStarted());
@@ -9676,9 +9693,7 @@ function cortext(pi, env = process.env, harness = "omp") {
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
-			if (ctx.mode !== "print") startPush(ctx.sessionManager.getSessionId());
-			push.setInterrupt(() => ctx.abort());
-			push.setContextWindow(ctx.model?.contextWindow);
+			if (ctx.mode !== "print") startPush(ctx);
 			if (event.reason !== "prompt") return void 0;
 			const id = ctx.sessionManager.getSessionId();
 			let doc = renders.get(id);

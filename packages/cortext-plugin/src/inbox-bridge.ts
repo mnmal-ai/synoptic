@@ -227,7 +227,11 @@ export const register: Register = (on) => {
 
     const run = async (): Promise<void> => {
       const { value: cursor } = await $.state.get(CURSOR);
-      const since = cursor ?? new Date(bootAt - SKEW_MS).toISOString(); // skip what cold-start rendered
+      // With no cursor the whole unread inbox is read: mail that was waiting when the session
+      // started is delivered too, as cold-start only counts it.
+      const since = cursor ?? new Date(0).toISOString();
+      const isQueued = (m: InboxMessage) =>
+        cursor === undefined && Date.parse(m.createdAt) < bootAt - SKEW_MS;
       const split = lineSplitter();
       let disabled = false;
       let wentLive = false;
@@ -243,6 +247,9 @@ export const register: Register = (on) => {
           }
           for (const ev of split(piece.text) as WatchEvent[]) {
             if (ev.type === 'message') {
+              // Waiting mail is for a session that can wake for it. A headless run, or one with
+              // wake off, leaves it to the prompt and Stop checks. Held mail is never delivered.
+              if (!ev.held && isQueued(ev) && !(b.interactive && b.wakeOn)) continue;
               await deliver(b, $, ev);
               if (ev.held && !b.holding) {
                 b.holding = true;

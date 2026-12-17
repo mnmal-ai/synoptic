@@ -12,7 +12,8 @@
   - **Engine tests.** `claude plugin test packages/cortext-plugin` runs `test/inbox-bridge.test.ts`. It is local-only; CI runs vitest only. A test's `session.append` hook must call `next(e)`: the kit skips a hook that answers without it.
   - **Engine-written files.** The engine writes `packages/cortext-plugin/.claude-plugin/types/` on every working-copy load. It is gitignored.
   - **Dev loop.** A `--plugin-dir` copy named `cortext` replaces the installed `cortext@mnmal-ai`.
-  - **Switch changes need a session restart.** `/reload-plugins` keeps an unchanged hooks module loaded, and the watcher reads `SYNOPTIC_INBOX_*` only when it starts. `$.state` does not survive the restart, which is harmless because delivery re-reads unread mail.
+  - **Switch changes need a session restart.** `/reload-plugins` keeps an unchanged hooks module loaded, and the watcher reads `SYNOPTIC_INBOX_*` only when it starts. `$.state` does not survive the restart, so a session with no cursor asks for the whole unread inbox.
+  - **Mail waiting at session start** is delivered, and wakes the session, only in an interactive session with `SYNOPTIC_INBOX_WAKE=on`. Cold-start only counts it. Otherwise it waits for the Stop check.
   - **Validation.** `claude plugin validate` follows `$` only into top-level functions, which is why the bridge's helpers are top-level functions sharing a `Bridge` state object.
 - **The plugin cache can be stale.** `~/.claude/plugins/cache/mnmal-ai/cortext/<v>/` is a built copy. When its fragment disagrees with this repo's under the same version marker, this repo wins; bump the marker so the newer-version check fires.
 

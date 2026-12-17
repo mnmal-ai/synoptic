@@ -8746,6 +8746,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 		return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs;
 	};
 	const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+	const sentAt = (row) => Date.parse(row._metadata?.createdAt) || 0;
 	const client = new SubstrateClient({
 		endpoint: env.SUBSTRATE_URL,
 		fetch: fetchImpl,
@@ -8784,8 +8785,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 					});
 				}
 				const rows = isObj(event.data) ? event.data[key] : void 0;
-				if (Array.isArray(rows)) for (const row of rows) {
-					if (!isObj(row)) continue;
+				if (Array.isArray(rows)) for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
 					const m = toMsg(row);
 					if (m.held || isNewer(row)) emit(m);
 				}
@@ -9439,14 +9439,14 @@ function abortableSleep(signal) {
 *  other reason (a mid-stream network error escapes it) is reported
 *  `disabled`, so the prompt summary comes back, and restarted after a
 *  backoff. Never throws. */
-function startWatcher(access, bridge, signal) {
+function startWatcher(access, bridge, signal, wake) {
 	const fetchImpl = ((url, init = {}) => access.fetchImpl(url, {
 		...init,
 		signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal
 	}));
 	const sleep = abortableSleep(signal);
 	let crashes = 0;
-	const since = (/* @__PURE__ */ new Date()).toISOString();
+	const since = new Date(wake ? 0 : Date.now()).toISOString();
 	const run = () => {
 		let wentLive = false;
 		let watcher;
@@ -9520,7 +9520,8 @@ async function setup(ctx) {
 				})
 			}),
 			access,
-			enabled: knobs.push
+			enabled: knobs.push,
+			wake: knobs.wake
 		};
 	} catch {
 		push = null;
@@ -9579,7 +9580,7 @@ async function setup(ctx) {
 		} catch {}
 	});
 	const abort = new AbortController();
-	if (push?.enabled) startWatcher(push.access, push.bridge, abort.signal);
+	if (push?.enabled) startWatcher(push.access, push.bridge, abort.signal, push.wake);
 	const sleep = abortableSleep(abort.signal);
 	(async () => {
 		for (let failures = 0; !abort.signal.aborted; failures += 1) {

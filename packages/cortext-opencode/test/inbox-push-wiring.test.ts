@@ -308,6 +308,49 @@ describe('watcher wiring', () => {
     cleanup();
   });
 
+  it('delivers mail that was waiting before the first prompt, with wake on', async () => {
+    vi.stubEnv('SYNOPTIC_INBOX_WAKE', 'on');
+    try {
+      const { hooks, synthetic, host, cleanup } = await setup();
+      expect(watcher.calls[0]?.since).toBe(new Date(0).toISOString());
+      watcher.calls[0]?.emit({ type: 'status', state: 'live' });
+      watcher.calls[0]?.emit({
+        type: 'message',
+        id: 'old',
+        shortId: 4,
+        subject: 's',
+        body: 'b',
+        inReplyTo: null,
+        tags: null,
+        from: 'peer@host',
+        external: null,
+        instance: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        fromSelf: false,
+        urgent: false,
+        held: false
+      });
+      await tick();
+      expect(synthetic).not.toHaveBeenCalled();
+      await hooks.prompt?.({ sessionID: 'a' });
+      host('session.execution.started', 'a');
+      await vi.waitFor(() => expect(synthetic).toHaveBeenCalledTimes(1));
+      expect(synthetic).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionID: 'a', delivery: 'steer' })
+      );
+      cleanup();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('with wake off, asks only for mail that arrives from now on', async () => {
+    const before = Date.now();
+    const { cleanup } = await setup();
+    expect(Date.parse(watcher.calls[0]?.since ?? '')).toBeGreaterThanOrEqual(before);
+    cleanup();
+  });
+
   it('restarts a crashed watcher after a backoff, and not after dispose', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

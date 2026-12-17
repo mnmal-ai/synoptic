@@ -206,6 +206,39 @@ test('with wake off (the shipped default), idle mail is appended without a wake'
   expect(h.submitted).toEqual([]);
 });
 
+// The mocked clock starts at 0, so mail dated before 1970 was waiting when the session started.
+const queued = (n: number, extra: Ev = {}) =>
+  msg(n, { createdAt: `1969-12-0${n}T00:00:00Z`, ...extra });
+
+test('mail waiting at session start is asked for, claimed, and wakes once', async ($, on) => {
+  const h = harness(on, [[LIVE(true), queued(1), queued(2)]]);
+  await start($, h);
+  expect(h.spawns[0].at(-1)).toBe('1970-01-01T00:00:00.000Z');
+  expect(h.claims.map((c) => c[0])).toEqual(['u1', 'u2']);
+  expect(h.appended).toHaveLength(2);
+  expect(h.submitted).toHaveLength(1);
+});
+
+test('waiting mail another session has taken neither shows nor wakes', async ($, on) => {
+  const h = harness(on, [[LIVE(true), queued(1)]], { claim: () => 'taken' });
+  await start($, h);
+  expect(h.appended).toEqual([]);
+  expect(h.submitted).toEqual([]);
+});
+
+test('waiting mail is left alone with wake off, and new mail still arrives', async ($, on) => {
+  const h = harness(on, [[LIVE(false), queued(1), msg(2)]]);
+  await start($, h);
+  expect(h.appended.map((t) => t.match(/#(\d+)/)?.[1])).toEqual(['2']);
+});
+
+test('waiting mail is left alone in a headless run', async ($, on) => {
+  const h = harness(on, [[LIVE(true), queued(1), queued(2, { urgent: true })]]);
+  await start($, h, false);
+  expect(h.claims).toEqual([]);
+  expect(h.appended).toEqual([]);
+});
+
 test('an exhausted wake budget means no wake', async ($, on) => {
   // 2 per thread: three idle replies on one thread, each after the previous wake settled.
   const t = (n: number) => msg(n, { inReplyTo: 'root' });
