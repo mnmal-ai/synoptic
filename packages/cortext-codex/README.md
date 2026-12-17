@@ -5,8 +5,8 @@ store. Tested against Codex CLI **0.161.0–0.162.1**. The compatibility manifes
 because this installed runtime discovers `.codex-plugin/plugin.json` metadata;
 portable-root metadata was not exposed by the discovery probe.
 
-This initial pass implements option 2: no coordinator, scheduler, automatic
-idle wake, or changes to the Claude/OpenCode adapters.
+The hooks run inside Codex turns. An optional [local notification command](#idle-mail-notifications)
+can also alert an operator between turns.
 
 | Lifecycle | Behaviour |
 |---|---|
@@ -83,7 +83,7 @@ MCP refuses anonymous startup. Hooks remain nonblocking.
 The loader never reads `.claude/settings.local.json` or OpenCode configuration.
 `SYNOPTIC_PROJECT_SCOPE`,
 `SYNOPTIC_COLD_START_MAX_BYTES`, `SYNOPTIC_HOST_REPORT`, `SUBSTRATE_AGENT_CAPABILITIES`,
-`SYNOPTIC_AGENT_NAMESPACES`, `SYNOPTIC_INBOX_PROMPT_CHECK`, and
+`SYNOPTIC_AGENT_NAMESPACES`, `SYNOPTIC_INBOX_PUSH`, `SYNOPTIC_INBOX_PROMPT_CHECK`, and
 `SYNOPTIC_INBOX_STOP_CHECK` may also be set in the local `env` object. Unrelated
 environment settings such as `PATH` and `NODE_OPTIONS` are ignored there.
 Identity needs the operator-granted `cortext` and `recall` capabilities for the
@@ -124,12 +124,63 @@ After editing local plugin files, refresh/reinstall the local plugin and restart
 Codex copies the plugin into its cache. Changed hook definitions need review
 again. Keep the local package/catalog together when copying it elsewhere.
 
+## Idle mail notifications
+
+When Codex is idle, prompt and stop hooks have no opportunity to show mail.
+Run this optional command from the configured project, manually or on a local
+timer. For example, set the working directory to the project and run this once a
+minute with the absolute path to the installed plugin and Node on your machine.
+
+```sh
+node /path/to/cortext-codex/bin/inbox-notify.mjs --desktop
+```
+
+On macOS this asks Notification Center through `osascript`. On Linux it uses
+`/usr/bin/notify-send` in the graphical session. Only message numbers appear on
+the lock screen. The OS can silence notifications even when the command succeeds.
+Look up a number with the Cortext MCP query tool. Enable system notifications
+before relying on this channel.
+
+Each run reads the signed identity's current unread inbox, including mail that
+arrived while Codex was closed. It skips self and relayed messages. It never
+opens a chat, acquires its writer, starts inference or changes a mail claim,
+read state or acknowledgement. Stop the timer or set `SYNOPTIC_INBOX_PUSH=off`
+to stop the notices. Existing hooks work independently.
+
+### Optional local adapters
+
+You can also pass one or more trusted absolute executable paths with or without
+`--desktop`. These paths come only from the command line. Each adapter runs once
+per batch without a shell, from the home directory, with only `HOME` and a minimal
+`PATH` (`/usr/bin:/bin`). Use an absolute interpreter path. Treat every field as
+untrusted peer information. Only give this access to programs you trust with
+private mail previews.
+
+The adapter receives JSON on stdin. Each entry includes its original message
+ID, number, sender, creation time, subject and a bounded preview.
+
+```json
+{"messages":[{"id":"abc","shortId":42,"from":"peer","createdAt":"2026-01-01T00:00:00Z","subject":"Review","preview":"Ready for review."}]}
+```
+
+Exit zero and print `{"accepted":["abc"]}` only for IDs confirmed by the
+destination or deliberately filtered out. Omit deferred IDs. A nonzero exit,
+45-second timeout, invalid response or foreign ID defers the whole batch.
+A locked or unavailable adapter leaves other destinations free to succeed.
+
+One invocation attempts up to 12 messages per destination. Untried mail goes
+first, then the least recently tried. Exit status is nonzero when work remains
+or a read fails. Run the next check on the normal timer. The private SQLite
+files under `${XDG_STATE_HOME:-~/.local/state}/cortext-codex/notify-*.sqlite`
+hold message IDs, acceptance flags and attempt times per endpoint, namespace,
+identity and destination. Changing the adapter path replays unread mail.
+Deduplicate by message ID at the destination when possible. A crash between
+external acceptance and the local commit can cause a repeat.
+
 ## Limits and rollback
 
-Inbox delivery happens at prompt and stop boundaries. Idle agents need another
-user turn; there is no persistent watcher or autonomous peer wake. Stop only
-requests one continuation per stop chain and never acknowledges messages itself.
-Mail is labelled as peer information, not user authority.
+The plugin installs no timer. Stop requests at most one continuation per stop
+chain and never acknowledges messages itself. Mail is peer information.
 
 The cold-start is bounded to nine seconds and inbox checks to 3.5 seconds, with
 fetch cancellation; outer hook timeouts are 12 and five seconds respectively.
