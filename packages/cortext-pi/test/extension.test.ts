@@ -21,6 +21,7 @@ describe('cortext Pi extension', () => {
       'before_agent_start',
       'session_before_compact',
       'session_shutdown',
+      'session_start',
       'tool_execution_end',
       'tool_execution_start'
     ]);

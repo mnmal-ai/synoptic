@@ -3,6 +3,8 @@ import { INBOX_CUSTOM_TYPE, type SendMessage, startInboxPush } from '../src/inbo
 
 const ENV = { SUBSTRATE_URL: 'https://substrate.example', SUBSTRATE_AGENT_KEY_ID: 'me@host' };
 
+const START = Date.parse('2026-11-18T00:00:00Z');
+
 function msg(id: string, extra: Record<string, unknown> = {}) {
   return {
     type: 'message' as const,
@@ -25,8 +27,13 @@ function msg(id: string, extra: Record<string, unknown> = {}) {
 /** Runs startInboxPush against a fake watcher; returns its emit and what OMP was sent. */
 function harness(
   env: Record<string, string>,
-  session: { instance?: string; outcome?: 'won' | 'taken' | 'done' | 'unknown' } = {}
+  session: {
+    instance?: string;
+    outcome?: 'won' | 'taken' | 'done' | 'unknown';
+    queued?: boolean;
+  } = {}
 ) {
+  let since: string | undefined;
   const claimed: string[] = [];
   const sent: Array<{ content: string; triggerTurn: boolean | undefined; customType: string }> = [];
   const send: SendMessage = (m, o) =>
@@ -37,18 +44,24 @@ function harness(
   const timers: Array<{ ms: number; fn: () => void }> = [];
   const push = startInboxPush(
     send,
-    { env, fetchImpl: fetch, instance: session.instance ?? null },
+    {
+      env,
+      fetchImpl: fetch,
+      instance: session.instance ?? null,
+      ...(session.queued && { queued: true })
+    },
     {
       claim: (async ({ id }: { id: string }) => {
         claimed.push(id);
         return { outcome: session.outcome ?? 'unknown' };
       }) as never,
-      runWatcher: ((opts: { emit: (ev: unknown) => void }) => {
+      runWatcher: ((opts: { emit: (ev: unknown) => void; since: string }) => {
         started += 1;
+        since = opts.since;
         emit = opts.emit;
         return new Promise(() => {});
       }) as never,
-      now: () => now,
+      now: () => START + now,
       after: (ms: number, fn: () => void) => {
         const t = { ms, fn };
         timers.push(t);
@@ -67,6 +80,7 @@ function harness(
     flush,
     emit: (ev: unknown) => emit?.(ev),
     started: () => started,
+    since: () => since,
     /** Runs every pending `after` timer whose grace has elapsed. */
     fireTimers: () => {
       for (const t of [...timers]) {
@@ -114,10 +128,62 @@ describe('OMP inbox push', () => {
   it('starts a turn with wake on, capped at 2 per thread', async () => {
     const h = harness({ ...ENV, SYNOPTIC_INBOX_WAKE: 'on' });
     await h.flush();
-    h.emit(msg('t1'));
-    h.emit(msg('r1', { inReplyTo: 't1' }));
-    h.emit(msg('r2', { inReplyTo: 't1' }));
+    for (const m of [msg('t1'), msg('r1', { inReplyTo: 't1' }), msg('r2', { inReplyTo: 't1' })]) {
+      h.emit(m);
+      h.push.turnStarted();
+      h.push.turnEnded();
+    }
     expect(h.sent.map((s) => s.triggerTurn)).toEqual([true, true, false]);
+  });
+
+  it('asks for waiting mail only when told to and with wake on', async () => {
+    const on = { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' };
+    const cases = [harness(on, { queued: true }), harness(on), harness(ENV, { queued: true })];
+    await cases[0]?.flush();
+    const now = new Date(START).toISOString();
+    expect(cases.map((h) => h.since())).toEqual([new Date(0).toISOString(), now, now]);
+  });
+
+  it('spends one wake on a burst, so later mail can still wake the session', async () => {
+    const h = harness({ ...ENV, SYNOPTIC_INBOX_WAKE: 'on' });
+    await h.flush();
+    for (let i = 0; i < 8; i += 1) h.emit(msg(`q${i}`));
+    h.push.turnStarted();
+    for (let i = 0; i < 8; i += 1) h.emit(msg(`b${i}`));
+    h.push.turnEnded();
+    h.emit(msg('later'));
+    expect(h.sent).toHaveLength(17);
+    expect(h.sent.every((s) => s.triggerTurn)).toBe(true);
+  });
+
+  it('mail whose turn ended while it was being claimed pays for the wake it starts', async () => {
+    const h = harness(
+      { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' },
+      { instance: 'session:abc12345', outcome: 'won' }
+    );
+    await h.flush();
+    for (let i = 0; i < 7; i += 1) {
+      h.push.turnStarted();
+      h.emit(msg(`m${i}`));
+      h.push.turnEnded(); // before the claim answers
+      await h.flush();
+    }
+    expect(h.sent.map((s) => s.triggerTurn)).toEqual([true, true, true, true, true, true, false]);
+  });
+
+  it('a wake whose mail another session took frees the next message to wake on its own budget', async () => {
+    const h = harness(
+      { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' },
+      { instance: 'session:abc12345', outcome: 'taken' }
+    );
+    await h.flush();
+    for (let i = 0; i < 7; i += 1) {
+      h.emit(msg(`m${i}`));
+      await h.flush();
+    }
+    // Six wakes an hour: the seventh is not claimed, because the session will not wake for it.
+    expect(h.claimed).toHaveLength(6);
+    expect(h.sent.map((s) => s.triggerTurn)).toEqual([false]);
   });
 
   it('claims mail for the session when a turn is running, and shows the claim', async () => {

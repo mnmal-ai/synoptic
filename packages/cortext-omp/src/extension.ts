@@ -35,6 +35,7 @@ import { autoRecallContext } from '../../synoptic/src/auto-recall.js';
 import { runColdStart, truncateToBudget } from '../../synoptic/src/cold-start.js';
 import { readOrNull } from '../../synoptic/src/fs-safe.js';
 import { inboxStopNudge, promptHookContext } from '../../synoptic/src/inbox-hooks.js';
+import { readInboxKnobs } from '../../synoptic/src/inbox-push.js';
 import { projectSlug, sessionRoot } from '../../synoptic/src/scope.js';
 import { sessionInstance, shortSessionId } from '../../synoptic/src/session.js';
 import { parseMaxBytes, SESSION_START_BUDGET_MS } from '../../synoptic/src/session-start.js';
@@ -98,6 +99,10 @@ export type OmpApi = {
   on(
     event: 'session_shutdown',
     handler: (event: { type: 'session_shutdown' }, ctx: OmpContext) => Promise<void> | void
+  ): void;
+  on(
+    event: 'session_start',
+    handler: (event: { reason?: string }, ctx: OmpContext) => Promise<void> | void
   ): void;
   on(event: 'agent_start', handler: () => Promise<void> | void): void;
   on(event: 'agent_end', handler: () => Promise<void> | void): void;
@@ -255,18 +260,38 @@ export default function cortext(
     stop() {}
   };
   let push = idle;
-  // Started at the first turn, not at load: the watcher holds a stream open, and
-  // an omp command that opens no session never fires session_shutdown to close it.
-  const startPush = (sessionId: string): void => {
-    if (push !== idle) return;
-    try {
-      const send = pi.sendMessage?.bind(pi);
-      if (send)
-        push = startInboxPush(send, { ...access(env), instance: sessionInstance(sessionId) });
-    } catch {
-      // No push: the prompt summary and the stop check still surface mail.
+  // A reload keeps the session, which has been handed its waiting mail already.
+  let reloaded = false;
+  // Never started at load: the watcher holds a stream open, and an omp command
+  // that opens no session never fires session_shutdown to close it.
+  const startPush = (ctx: OmpContext): void => {
+    if (push === idle) {
+      try {
+        const send = pi.sendMessage?.bind(pi);
+        if (send)
+          push = startInboxPush(send, {
+            ...access(env),
+            instance: sessionInstance(ctx.sessionManager.getSessionId()),
+            // Only a session a person is at: scripted runs and OMP's subagents are not 'tui'.
+            queued: ctx.mode === 'tui' && !reloaded
+          });
+      } catch {
+        // No push: the prompt summary and the stop check still surface mail.
+      }
     }
+    // Hand the interrupt to the push bridge so urgent mail can cut the turn.
+    push.setInterrupt(() => ctx.abort());
+    // Read at every turn, because the user can change the model in a session.
+    push.setContextWindow(ctx.model?.contextWindow);
   };
+  // With wake on, a Pi session is listening before its first prompt, so waiting mail can start
+  // a turn. OMP waits for the first prompt: it runs no before_agent_start for a turn that mail
+  // starts, so that turn would act on the mail without the cold-start's rules.
+  pi.on('session_start', (event, ctx) => {
+    reloaded = event.reason === 'reload';
+    if (harness === 'pi' && ctx.mode === 'tui' && !reloaded && readInboxKnobs(env).wake)
+      startPush(ctx);
+  });
   pi.on('agent_start', () => push.turnStarted());
   pi.on('agent_end', () => push.turnEnded());
   pi.on('tool_execution_start', () => push.toolStarted());
@@ -303,11 +328,7 @@ export default function cortext(
     try {
       // A print-mode run prints only its last assistant message, and pushed mail
       // either lands after it or is answered in its place. The mail stays unread.
-      if (ctx.mode !== 'print') startPush(ctx.sessionManager.getSessionId());
-      // Hand the interrupt to the push bridge so urgent mail can cut the turn.
-      push.setInterrupt(() => ctx.abort());
-      // Read at every turn, because the user can change the model in a session.
-      push.setContextWindow(ctx.model?.contextWindow);
+      if (ctx.mode !== 'print') startPush(ctx);
       // A revived subagent's result is discarded.
       if (event.reason !== 'prompt') return undefined;
       const id = ctx.sessionManager.getSessionId();

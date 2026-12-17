@@ -337,7 +337,7 @@ operator asks for it:
 | key | default | set it when |
 |---|---|---|
 | `SYNOPTIC_INBOX_PUSH` | on | `"off"` returns this repo to summary lines at the prompt and at Stop. This is the rollback, and it needs no release |
-| `SYNOPTIC_INBOX_WAKE` | off | `"on"` lets mail that arrives while the session is idle start a turn, within 6 per hour and 2 per thread |
+| `SYNOPTIC_INBOX_WAKE` | off | `"on"` lets mail that arrives while the session is idle start a turn, within 6 per hour and 2 per thread. Mail already waiting when an interactive session opens starts one too |
 | `SYNOPTIC_INBOX_URGENT_FROM` | unset | the operator runs a coordinator: its kids, comma-separated, whose `priority:urgent` mail may stop a running turn. The tag alone grants nothing |
 | `SYNOPTIC_INBOX_EXTERNAL_PUSH_FROM` | unset | the operator trusts a peer server: comma-separated entries, each a peer domain (`peer.example.net`, lifts everything it relays) or `<domain>/<kid>` (lifts that sender only when that domain relayed it). A bare kid matches nothing. Unset, mail from another server is held for the next prompt and Stop, labelled external |
 

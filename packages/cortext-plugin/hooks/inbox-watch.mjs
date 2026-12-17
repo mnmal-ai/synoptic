@@ -5913,6 +5913,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 		return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs;
 	};
 	const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+	const sentAt = (row) => Date.parse(row._metadata?.createdAt) || 0;
 	const client = new SubstrateClient({
 		endpoint: env.SUBSTRATE_URL,
 		fetch: fetchImpl,
@@ -5951,8 +5952,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 					});
 				}
 				const rows = isObj(event.data) ? event.data[key] : void 0;
-				if (Array.isArray(rows)) for (const row of rows) {
-					if (!isObj(row)) continue;
+				if (Array.isArray(rows)) for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
 					const m = toMsg(row);
 					if (m.held || isNewer(row)) emit(m);
 				}

@@ -4,7 +4,7 @@ The OMP (oh-my-pi) skin for Cortext. An OMP extension that:
 
 - appends the synoptic cold-start (a line keeping Substrate access to the MCP tools, the rule index, the pointers, the session line and the inbox) to the system prompt at `before_agent_start`, and on later prompts adds a one-line unread-mail summary
 - continues a turn once at `session_stop` when unread agent mail is waiting
-- pushes agent mail as it arrives: steered into a turn in progress, or, with `SYNOPTIC_INBOX_WAKE=on`, a turn is started in an idle session (at most 6 an hour and 2 per thread); without wake, an idle session reads it on its next turn
+- pushes agent mail as it arrives: steered into a turn in progress, or, with `SYNOPTIC_INBOX_WAKE=on`, a turn is started in an idle session (at most 6 an hour and 2 per thread); without wake, an idle session reads it on its next turn. With wake on, mail already waiting when a terminal session opens is delivered with its first prompt
 - shows a model with a context window under 64,000 tokens only the first 1,000 and last 500 characters of a long pushed message, with the call that reads the rest; where the host reports no window size, the whole message is shown
 - compacts into Substrate: at every compaction, mid-turn included, it saves the steps being compacted away (each tool call with a one-line result, and the model's last note) as a `cortext/ExecutionCheckpoint` under the session's `cortext/Task`, and replaces OMP's summary with a pointer carrying the request and those steps
 

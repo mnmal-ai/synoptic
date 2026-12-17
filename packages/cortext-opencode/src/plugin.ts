@@ -567,7 +567,8 @@ function abortableSleep(signal: AbortSignal): (ms: number) => Promise<void> {
 function startWatcher(
   access: { env: NodeJS.ProcessEnv; fetchImpl: typeof fetch },
   bridge: InboxBridge,
-  signal: AbortSignal
+  signal: AbortSignal,
+  wake: boolean
 ): void {
   const fetchImpl = ((url: string, init: RequestInit = {}) =>
     access.fetchImpl(url, {
@@ -577,8 +578,10 @@ function startWatcher(
   const sleep = abortableSleep(signal);
   let crashes = 0;
   // Fixed once: a restart after a crash must still deliver mail that arrived
-  // while the watcher was down. Repeats are dropped by the bridge.
-  const since = new Date().toISOString();
+  // while the watcher was down. Repeats are dropped by the bridge. With wake on,
+  // mail that was already waiting is delivered too: the bridge keeps it until a
+  // turn starts, as no session is known before its first prompt.
+  const since = new Date(wake ? 0 : Date.now()).toISOString();
   const run = (): void => {
     let wentLive = false;
     let watcher: Promise<unknown>;
@@ -638,6 +641,7 @@ async function setup(ctx: PluginContext): Promise<() => void> {
     bridge: InboxBridge;
     access: ReturnType<typeof inboxAccess>;
     enabled: boolean;
+    wake: boolean;
   } | null = null;
   try {
     const knobs = readInboxKnobs(process.env);
@@ -654,7 +658,7 @@ async function setup(ctx: PluginContext): Promise<() => void> {
       },
       claim: (id, instance) => claimMessage({ ...access, id, instance })
     });
-    push = { bridge, access, enabled: knobs.push };
+    push = { bridge, access, enabled: knobs.push, wake: knobs.wake };
   } catch {
     push = null;
   }
@@ -732,7 +736,7 @@ async function setup(ctx: PluginContext): Promise<() => void> {
   // End of turn: OpenCode has no Stop hook, so watch the event stream for a
   // turn that succeeded in a session this plugin served.
   const abort = new AbortController();
-  if (push?.enabled) startWatcher(push.access, push.bridge, abort.signal);
+  if (push?.enabled) startWatcher(push.access, push.bridge, abort.signal, push.wake);
   // The stream can end or fail without the plugin unloading. Busy state is
   // then unknown, so the bridge forgets it, and the stream is resubscribed.
   const sleep = abortableSleep(abort.signal);

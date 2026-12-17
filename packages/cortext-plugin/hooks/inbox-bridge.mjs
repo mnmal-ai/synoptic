@@ -2410,7 +2410,8 @@ const register = (on) => {
 		const promptCheck = await originalPromptCheck($);
 		const run = async () => {
 			const { value: cursor } = await $.state.get(CURSOR);
-			const since = cursor ?? (/* @__PURE__ */ new Date(bootAt - SKEW_MS)).toISOString();
+			const since = cursor ?? (/* @__PURE__ */ new Date(0)).toISOString();
+			const isQueued = (m) => cursor === void 0 && Date.parse(m.createdAt) < bootAt - SKEW_MS;
 			const split = lineSplitter();
 			let disabled = false;
 			let wentLive = false;
@@ -2430,6 +2431,7 @@ const register = (on) => {
 						continue;
 					}
 					for (const ev of split(piece.text)) if (ev.type === "message") {
+						if (!ev.held && isQueued(ev) && !(b.interactive && b.wakeOn)) continue;
 						await deliver(b, $, ev);
 						if (ev.held && !b.holding) {
 							b.holding = true;

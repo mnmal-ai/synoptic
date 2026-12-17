@@ -99,6 +99,7 @@ export async function runWatcher({
     return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs; // >=: a row at exactly `since` is re-sent; the bridge dedupes by id
   };
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const sentAt = (row) => Date.parse(row._metadata?.createdAt) || 0;
 
   // The client re-subscribes on its own after a dropped connection, `end
   // { server_restart }`, an overload within its budget, or idleMs of silence.
@@ -139,9 +140,10 @@ export async function runWatcher({
             emit({ type: 'status', state: 'live', config: { wake: knobs.wake } });
           }
           const rows = isObj(event.data) ? event.data[key] : undefined;
+          // Oldest first: a skin's cursor follows what it delivers, so a run cut short part way
+          // must leave the newer mail undelivered, not the older.
           if (Array.isArray(rows))
-            for (const row of rows) {
-              if (!isObj(row)) continue;
+            for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
               const m = toMsg(row);
               // Held mail older than `since` is still emitted: it never advances a cursor, and a skin
               // learns from it that held mail is waiting. Skins do not push held mail.

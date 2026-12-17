@@ -51,6 +51,7 @@ describe('cortext OMP extension', () => {
       'before_agent_start',
       'session_before_compact',
       'session_shutdown',
+      'session_start',
       'session_stop',
       'tool_execution_end',
       'tool_execution_start'

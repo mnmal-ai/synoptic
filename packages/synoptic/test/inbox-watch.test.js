@@ -125,6 +125,23 @@ describe('runWatcher', () => {
     expect(events.filter((e) => e.type === 'message').map((e) => e.shortId)).toEqual([2]);
   });
 
+  it('emits the snapshot oldest first, whatever order the server sends', async () => {
+    const h = fakeSubstrate({
+      streams: [
+        frames([
+          snapshot([
+            row(3, '2026-10-08T00:00:00Z'),
+            row(1, '2026-10-06T01:00:00Z'),
+            row(2, '2026-10-07T00:00:00Z')
+          ]),
+          end('x')
+        ])
+      ]
+    });
+    const { events } = await run({ fetchImpl: h.fetchImpl });
+    expect(events.filter((e) => e.type === 'message').map((e) => e.shortId)).toEqual([1, 2, 3]);
+  });
+
   it('emits add as message (whatever its createdAt) and remove as handled; ignores update', async () => {
     const h = fakeSubstrate({
       streams: [
@@ -277,7 +294,7 @@ describe('runWatcher', () => {
       ]
     });
     const { events } = await run({ fetchImpl: h.fetchImpl });
-    expect(events.filter((e) => e.type === 'message').map((e) => e.shortId)).toEqual([1, 3, 4]);
+    expect(events.filter((e) => e.type === 'message').map((e) => e.shortId)).toEqual([3, 4, 1]);
   });
 
   it('a transient identity-lookup failure backs off and recovers', async () => {
