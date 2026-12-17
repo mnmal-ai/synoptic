@@ -9441,15 +9441,19 @@ function startInboxPush(send, access, deps = {
 				return;
 			}
 		}
-		let triggerTurn = knobs.wake;
-		if (triggerTurn && !busy && waking === null) {
-			triggerTurn = wakes.take(m, deps.now());
-			if (triggerTurn) waking = m.id;
-		}
+		let paid = false;
+		const mayTurn = () => {
+			if (!knobs.wake) return false;
+			if (busy || paid || waking !== null) return true;
+			paid = wakes.take(m, deps.now());
+			if (paid) waking = m.id;
+			return paid;
+		};
 		const notSent = () => {
 			if (waking === m.id) waking = null;
 		};
 		const deliver = (shown) => {
+			const triggerTurn = mayTurn();
 			try {
 				send({
 					customType: INBOX_CUSTOM_TYPE,
@@ -9462,7 +9466,7 @@ function startInboxPush(send, access, deps = {
 				notSent();
 			}
 		};
-		if (instance === null || !(busy || triggerTurn)) {
+		if (instance === null || !(busy || mayTurn())) {
 			deliver(m);
 			return;
 		}

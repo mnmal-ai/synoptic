@@ -227,15 +227,20 @@ export function startInboxPush(
 
     // The budget caps wakes, not messages: mail read by a running turn, or riding a wake already
     // on its way, spends nothing.
-    let triggerTurn = knobs.wake;
-    if (triggerTurn && !busy && waking === null) {
-      triggerTurn = wakes.take(m, deps.now());
-      if (triggerTurn) waking = m.id;
-    }
+    let paid = false;
+    const mayTurn = (): boolean => {
+      if (!knobs.wake) return false;
+      if (busy || paid || waking !== null) return true;
+      paid = wakes.take(m, deps.now());
+      if (paid) waking = m.id;
+      return paid;
+    };
     const notSent = () => {
       if (waking === m.id) waking = null;
     };
     const deliver = (shown: WatchMessage): void => {
+      // Asked again here: the turn this mail was to ride can end while the claim is in flight.
+      const triggerTurn = mayTurn();
       try {
         send(
           { customType: INBOX_CUSTOM_TYPE, content: row(shown), display: true },
@@ -249,7 +254,7 @@ export function startInboxPush(
       }
     };
     // An idle session that will not wake claims nothing, so it cannot hold mail it is not working on.
-    if (instance === null || !(busy || triggerTurn)) {
+    if (instance === null || !(busy || mayTurn())) {
       deliver(m);
       return;
     }

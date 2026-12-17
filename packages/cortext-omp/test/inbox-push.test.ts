@@ -156,6 +156,21 @@ describe('OMP inbox push', () => {
     expect(h.sent.every((s) => s.triggerTurn)).toBe(true);
   });
 
+  it('mail whose turn ended while it was being claimed pays for the wake it starts', async () => {
+    const h = harness(
+      { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' },
+      { instance: 'session:abc12345', outcome: 'won' }
+    );
+    await h.flush();
+    for (let i = 0; i < 7; i += 1) {
+      h.push.turnStarted();
+      h.emit(msg(`m${i}`));
+      h.push.turnEnded(); // before the claim answers
+      await h.flush();
+    }
+    expect(h.sent.map((s) => s.triggerTurn)).toEqual([true, true, true, true, true, true, false]);
+  });
+
   it('a wake whose mail another session took frees the next message to wake on its own budget', async () => {
     const h = harness(
       { ...ENV, SYNOPTIC_INBOX_WAKE: 'on' },
