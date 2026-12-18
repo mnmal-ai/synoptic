@@ -127,12 +127,14 @@ async function deliver(
   if (!b.instance) return;
   const now = await $.clock.now();
   if (hasLiveClaim(m, now)) return;
-  const idle = b.turnId === undefined;
-  if (
-    idle &&
-    (!b.interactive || (!m.urgent && (!b.wakeOn || (!b.waking && !b.wakes.take(m, now)))))
-  )
-    return;
+  let wakeNow = false;
+  if (b.turnId === undefined) {
+    if (!b.interactive) return;
+    if (!m.urgent && !b.waking) {
+      if (!b.wakeOn || !b.wakes.take(m, now)) return;
+      wakeNow = true;
+    }
+  }
   if ((await claim(b, $, m)).outcome !== 'won') return;
   await $.session.append({
     message: {
@@ -154,7 +156,7 @@ async function deliver(
   if (b.turnId !== undefined) b.late.push(m);
   // D1 budgets wakes, not messages: mail that rides a wake already pending spends nothing.
   // A non-urgent wake was budgeted above, before the claim.
-  else if (!m.urgent || (b.wakeOn && !b.waking && b.wakes.take(m, now))) wake(b, $);
+  else if (wakeNow || (m.urgent && b.wakeOn && !b.waking && b.wakes.take(m, now))) wake(b, $);
 }
 
 export const register: Register = (on) => {

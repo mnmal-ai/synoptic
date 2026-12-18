@@ -2285,7 +2285,14 @@ async function deliver(b, $, m, queued) {
 	if (!b.instance) return;
 	const now = await $.clock.now();
 	if (hasLiveClaim(m, now)) return;
-	if (b.turnId === void 0 && (!b.interactive || !m.urgent && (!b.wakeOn || !b.waking && !b.wakes.take(m, now)))) return;
+	let wakeNow = false;
+	if (b.turnId === void 0) {
+		if (!b.interactive) return;
+		if (!m.urgent && !b.waking) {
+			if (!b.wakeOn || !b.wakes.take(m, now)) return;
+			wakeNow = true;
+		}
+	}
 	if ((await claim(b, $, m)).outcome !== "won") return;
 	await $.session.append({ message: {
 		type: "user",
@@ -2305,7 +2312,7 @@ async function deliver(b, $, m, queued) {
 		return;
 	}
 	if (b.turnId !== void 0) b.late.push(m);
-	else if (!m.urgent || b.wakeOn && !b.waking && b.wakes.take(m, now)) wake(b, $);
+	else if (wakeNow || m.urgent && b.wakeOn && !b.waking && b.wakes.take(m, now)) wake(b, $);
 }
 const register = (on) => {
 	const todos = newTodosPane();

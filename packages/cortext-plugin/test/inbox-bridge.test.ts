@@ -35,6 +35,7 @@ type Options = {
   env?: Record<string, string>;
   /** What the claim helper answers for a message id. Default: this session wins. */
   claim?: (id: string) => string;
+  claimDelay?: number;
   /** The session id the engine reports. Default: a fixed id. */
   sessionId?: () => string;
   /** Registered above the default `turn.abort` answer, so it can refuse in its place. */
@@ -89,6 +90,7 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
     if (e.argv.some((a) => a.endsWith('/inbox-claim.mjs'))) {
       const [id, instance] = e.argv.slice(-2);
       claims.push([id, instance]);
+      if (opts.claimDelay) await clock.sleep(opts.claimDelay);
       yield {
         stream: 'stdout',
         text: `${JSON.stringify({ outcome: opts.claim?.(id) ?? 'won' })}\n`
@@ -367,6 +369,17 @@ test('idle headless sessions only show receipts', async ($, on) => {
   expect(h.placed).toHaveLength(2);
   expect(h.submitted).toEqual([]);
   expect(h.aborted).toEqual([]);
+});
+
+test('a claim finishing after the turn ends cannot start an unbudgeted wake', async ($, on) => {
+  const h = harness(on, [[LIVE(false), msg(1)]], { claimDelay: 500 });
+  await $.turn.start({ text: 'x', turnId: 't1' });
+  await start($, h);
+  expect(h.claims).toHaveLength(1);
+  await complete($, 't1', 'answer');
+  await h.clock.advance(500);
+  expect(h.appended).toHaveLength(1);
+  expect(h.submitted).toEqual([]);
 });
 
 test('mail after the last step wakes at turn.complete only when the reason is answer', async ($, on) => {
