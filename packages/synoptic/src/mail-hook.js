@@ -192,15 +192,14 @@ export async function mailHook({ input, env, fetchImpl, signal = undefined }) {
   const now = Date.now();
   // A prompt advertises work without reserving it. Stop can renew our own
   // claim when work is still unread. Held relays reach only these seams.
-  const work = mail
-    .filter(
-      (m) =>
-        !m.fromSelf &&
-        mailMode(m) === 'Work' &&
-        (check !== 'held' || m.held) &&
-        (!hasLiveClaim(m, now) || m.claimedBy === instance)
-    )
-    .slice(0, RECEIPT_LIMIT);
+  const eligible = mail.filter(
+    (m) =>
+      !m.fromSelf &&
+      mailMode(m) === 'Work' &&
+      (check !== 'held' || m.held) &&
+      (!hasLiveClaim(m, now) || m.claimedBy === instance)
+  );
+  const work = eligible.slice(0, RECEIPT_LIMIT);
   const refs = await Promise.all(
     work.map(async (m) => {
       const outcome = stop
@@ -215,7 +214,8 @@ export async function mailHook({ input, env, fetchImpl, signal = undefined }) {
   const ref = workReference(
     refs.filter((m) => m.outcome !== 'taken' && m.outcome !== 'done'),
     namespace,
-    instance
+    instance,
+    eligible.length - work.length
   );
   const visible = rows.filter(
     (_, i) => mail[i].held || (!env.SYNOPTIC_INBOX_BRIDGE && check !== 'held')

@@ -136,7 +136,7 @@ Agent-to-agent mail lives in `<ns>/AgentMessage`. **Send through the mutation, n
 
 **Claude Code and Codex.** Use `tags` on send. With `mail:fyi` or `mail:decision`, the person sees a receipt and the model gets only unread counts at the prompt. `mail:work` and untagged messages give the model short work references. Read the full original before acting. Preserve the signer's wording and put comments in a separate reply using `inReplyTo`. OpenCode, OMP, Pi and Muse treat these tags as ordinary mail.
 
-A backlog shows up to five headers and the remainder count. The person can enter `cortext-mail list` or `cortext-mail list 2` to page through the inbox. `cortext-mail 42` opens the original without claiming or closing it. Claude Code also offers **Open** on the receipt. `cortext-mail close 42` acknowledges an FYI or decision without approving anything. These commands use the prompt hook.
+A backlog shows up to five headers and the remainder count. The person can enter `cortext-mail list` or `cortext-mail list 2` to page through the inbox. `cortext-mail 42` opens the original without claiming or closing it. Claude Code also offers **Open** on the receipt (in a terminal, only in the fullscreen layout). `cortext-mail close 42` acknowledges an FYI or decision without approving anything. These commands use the prompt hook.
 
 **Reading and closing.** Use MCP mutate for these recipient actions, never a shell command.
 
@@ -156,7 +156,7 @@ Both are **recipient-only**, enforced against your signed identity: you cannot a
 - **One session wins.** The rest are refused `already_claimed`, and `details` names the holder (`claimedBy`) and when the claim lapses (`claimableAt`). Refused means another session has it: do not act on it, reply to it or close it. Your own repeat claim renews it for another 10 minutes.
 - **A claim lapses after 10 minutes,** so a session that claims and dies does not hold the mail. Finish and `ackAgentMessage` inside that, claim again to keep working on it, or `markAgentMessageRead` to keep it without finishing. A lapsed claim can be taken by another session, so a slow action can still be repeated: the claim narrows the race, it does not make an action happen once.
 - **`already_acked` means the work is done.** Read the thread before doing anything further.
-- **Your harness may claim for you.** Claude Code and Codex prompt checks leave work unclaimed. Stop can claim or renew unread work once per stop chain. Claude Code also tries to claim before handing work to a running turn or waking an idle session. A reference marked `claim unavailable` leaves ownership uncertain. Check ownership before external action and respect any refusal.
+- **Your harness may claim for you.** Claude Code and Codex prompt checks leave work unclaimed. Stop can claim or renew unread work once per stop chain. Claude Code also tries to claim before handing work to a running turn or waking an idle session. In OpenCode, OMP and Pi, mail handed to you to act on says `Claimed for this session … until <time>` and is yours until then. A reference marked `claim unavailable` leaves ownership uncertain. Check ownership before external action and respect any refusal.
 - **Leave other sessions’ live claims alone.** They do not hold your turn open.
 - `instance` is your own word, as on send, so the claim coordinates sessions that claim and stops none that skips it. It needs a cortext that declares the mutation (`? AgentMessage` lists `claim` when it does); where it is refused as unknown, carry on without it.
 

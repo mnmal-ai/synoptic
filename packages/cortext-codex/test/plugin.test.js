@@ -330,13 +330,23 @@ test('both hook bundles show FYIs and decisions once. Only a deliberate open rea
       assert.equal(normal.decision, undefined);
       const opened = await run('UserPromptSubmit', 'cortext-mail 42');
       assert.equal(opened.decision, 'block');
-      assert.match(opened.systemMessage, /Check the retry boundary/);
-      assert.equal(opened.hookSpecificOutput, undefined);
-      const frame = requests.at(-1).payload['cortext/AgentMessage'];
+      // Claude Code shows only `reason` for a blocked prompt. Codex shows `systemMessage`.
+      const original = codex ? opened.systemMessage : opened.reason;
+      assert.match(original, /Check the retry boundary/);
+      assert.equal(opened.hookSpecificOutput?.additionalContext, undefined);
+      if (!codex) {
+        assert.equal(opened.systemMessage, undefined);
+        assert.equal(opened.hookSpecificOutput.suppressOriginalPrompt, true);
+        const list = await run('UserPromptSubmit', 'cortext-mail list');
+        assert.match(list.reason, new RegExp(`${label} #42 · peer-key`));
+      }
+      const frame = requests.findLast(
+        (r) => r.payload['cortext/AgentMessage']?.params.where.shortId
+      ).payload['cortext/AgentMessage'];
       assert.deepEqual(frame.params.where, { recipient: { eq: 'codex-id' }, shortId: { eq: 42 } });
       assert.equal(frame.fields.body, true);
       assert.ok(requests.slice(before).every((r) => r.url.endsWith('/query')));
-      assert.match(opened.systemMessage, /cortext-mail close 42/);
+      assert.match(original, /cortext-mail close 42/);
       const closed = await run('UserPromptSubmit', 'cortext-mail close 42');
       assert.equal(closed.decision, 'block');
       assert.match(closed.reason, /Closed Cortext #42/);
@@ -461,11 +471,13 @@ test('a large inbox is paged for the person and held work stays visible at both 
   );
   const prompt = await run('UserPromptSubmit', 'unrelated');
   assert.match(prompt.hookSpecificOutput.additionalContext, /work #121 .*external, unverified/);
+  assert.match(prompt.hookSpecificOutput.additionalContext, /\+3 more/);
   assert.doesNotMatch(prompt.hookSpecificOutput.additionalContext, /private|example.invalid/);
   assert.deepEqual(writes, []);
   const stop = await run('Stop');
   assert.equal(stop.decision, 'block');
   assert.match(stop.reason, /work #121 .*external, unverified/);
+  assert.match(stop.reason, /\+3 more/);
   assert.doesNotMatch(stop.reason, /#12[2-8]|private|example.invalid/);
   assert.deepEqual(writes.sort(), ['121', '122', '123', '124', '125']);
 });

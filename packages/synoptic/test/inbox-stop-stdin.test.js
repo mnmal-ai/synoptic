@@ -51,6 +51,9 @@ function runEntry(payload, delayMs, entry = ENTRY) {
   mkdirSync(join(cwd, '.git'));
   const env = { ...process.env, SUBSTRATE_URL: url, SUBSTRATE_AGENT_KEY_ID: 'me@h' };
   delete env.SUBSTRATE_AGENT_KEY_PATH;
+  // A Claude Code session running the plugin can set these for its child processes.
+  delete env.SYNOPTIC_INBOX_PROMPT_CHECK;
+  delete env.SYNOPTIC_INBOX_STOP_CHECK;
   const child = spawn('node', [entry], { cwd, env });
   let out = '';
   child.stdout.on('data', (c) => {

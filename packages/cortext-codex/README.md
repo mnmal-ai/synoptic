@@ -129,7 +129,9 @@ again. Keep the local package/catalog together when copying it elsewhere.
 At startup, prompt and stop, Codex shows up to five new receipts and a
 remainder count. In Codex Desktop or the interactive CLI, enter one of these
 commands as the entire prompt. Claude Code also supports these commands
-through its prompt hook and has **Open** on live receipts.
+through its prompt hook and has **Open** on live receipts. In a terminal,
+**Open** needs the fullscreen layout. Claude Code leaves a typed command in
+the input box, so clear it before the next prompt.
 
 | Command | Result |
 |---|---|
