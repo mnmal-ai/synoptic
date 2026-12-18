@@ -18,11 +18,14 @@ const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(proce
 const auth = createAgentAuth(env);
 if (auth.warning !== null) process.stderr.write(auth.warning);
 
+const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 await runWatcher({
   env,
   since,
+  headersOnly: true,
   fetchImpl: makeSignedFetch(auth.getAuthHeader),
-  emit: (e) => process.stdout.write(`${JSON.stringify(e)}\n`),
+  emit,
+  snapshot: (messages) => emit({ type: 'snapshot', messages }),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms))
 }).catch((err) => {
   process.stderr.write(`inbox-watch: ${err instanceof Error ? err.stack : String(err)}\n`);

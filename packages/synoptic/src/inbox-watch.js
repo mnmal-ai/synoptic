@@ -22,6 +22,8 @@ export async function runWatcher({
   idleMs = 60_000,
   namespace,
   signal,
+  snapshot = undefined,
+  headersOnly = false,
   clientOptions = {}
 }) {
   const ns = namespace ?? env.SUBSTRATE_NAMESPACE ?? 'cortext';
@@ -75,7 +77,7 @@ export async function runWatcher({
         id: true,
         shortId: true,
         subject: true,
-        body: true,
+        ...(!headersOnly && { body: true }),
         inReplyTo: true,
         instance: true,
         tags: true,
@@ -94,8 +96,8 @@ export async function runWatcher({
   let restarts = 0; // consecutive server_restart ends with no snapshot between them
   let snapshotSinceRestart = false;
   const sinceMs = Date.parse(since);
-  const isNewer = (row) => {
-    const t = Date.parse(row?._metadata?.createdAt);
+  const isNewer = (m) => {
+    const t = Date.parse(m.createdAt);
     return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs; // >=: a row at exactly `since` is re-sent; the bridge dedupes by id
   };
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -142,13 +144,16 @@ export async function runWatcher({
           const rows = isObj(event.data) ? event.data[key] : undefined;
           // Oldest first: a skin's cursor follows what it delivers, so a run cut short part way
           // must leave the newer mail undelivered, not the older.
-          if (Array.isArray(rows))
-            for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
-              const m = toMsg(row);
-              // Held mail older than `since` is still emitted: it never advances a cursor, and a skin
-              // learns from it that held mail is waiting. Skins do not push held mail.
-              if (m.held || isNewer(row)) emit(m);
-            }
+          if (Array.isArray(rows)) {
+            // A display skin can cap a snapshot without dropping live arrivals.
+            const messages = rows
+              .filter(isObj)
+              .sort((a, b) => sentAt(a) - sentAt(b))
+              .map(toMsg);
+            const pending = messages.filter((m) => m.held || isNewer(m));
+            if (snapshot) snapshot(pending);
+            else for (const m of pending) emit(m);
+          }
         } else if (event.kind === 'add') {
           const row = isObj(event.data) ? event.data[key] : undefined;
           if (isObj(row)) emit(toMsg(row));

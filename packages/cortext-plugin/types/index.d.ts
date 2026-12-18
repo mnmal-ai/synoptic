@@ -22,7 +22,11 @@ export type WatchStatus = {
   config?: { wake: boolean };
 };
 export type WatchHandled = { type: 'handled'; id: string };
-export type WatchEvent = InboxMessage | WatchStatus | WatchHandled;
+export type WatchEvent =
+  | InboxMessage
+  | WatchStatus
+  | WatchHandled
+  | { type: 'snapshot'; messages: InboxMessage[] };
 export type PaneTodo = {
   id: string;
   shortId: number;
@@ -66,9 +70,9 @@ declare module 'claude-code' {
   interface PluginState {
     cortext: {
       inboxDelivered: string[];
+      mailReceipt: StateFamily<{ id: string; header: string; full: string }>;
+      mailPlaced: string[];
       inboxCursor: string;
-      /** SYNOPTIC_INBOX_PROMPT_CHECK as the session found it, before any watcher set it; null = unset. */
-      inboxPromptCheckOrig: string | null;
       paneTodos: Shaped<PaneTodo[]>;
       paneTodoScope: 'project' | 'all';
       paneDrafts: Record<string, string>;

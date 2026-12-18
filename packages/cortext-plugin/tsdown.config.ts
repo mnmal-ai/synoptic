@@ -25,8 +25,8 @@ const shared = {
 
 export default defineConfig([
   { ...shared, entry: { 'cold-start': `${HOST}/entry.js` } },
-  { ...shared, entry: { 'inbox-stop': `${HOST}/inbox-stop-entry.js` } },
-  { ...shared, entry: { 'inbox-prompt': `${HOST}/inbox-prompt-entry.js` } },
+  { ...shared, entry: { 'inbox-stop': 'src/mail-hook.js' } },
+  { ...shared, entry: { 'inbox-prompt': 'src/mail-hook.js' } },
   { ...shared, entry: { 'inbox-watch': `${HOST}/inbox-watch-entry.js` } },
   { ...shared, entry: { 'inbox-claim': `${HOST}/inbox-claim-entry.js` } },
   // The hooks module: runs in Claude Code's module environment — no Node,

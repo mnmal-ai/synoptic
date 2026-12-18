@@ -198,7 +198,7 @@ export function sanitizeText(text) {
  * sequences go whole, and every other control character (C0 but `\n`, DEL, C1, ESC among them) is
  * removed. Push rows only — cold-start's renderMessageBlock output is pinned and stays as it is.
  */
-function stripBodyControls(body) {
+export function stripBodyControls(body) {
   if (typeof body !== 'string') return body;
   let out = '';
   for (let i = 0; i < body.length; i++) {

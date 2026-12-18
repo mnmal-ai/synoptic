@@ -5843,7 +5843,7 @@ async function resolveIdentityId({ substrateUrl, namespace = "cortext", agentKid
 //#endregion
 //#region ../synoptic/src/inbox-watch.js
 const OVERLOAD = "subscription_overloaded";
-async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, namespace, signal, clientOptions = {} }) {
+async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, namespace, signal, snapshot = void 0, headersOnly = false, clientOptions = {} }) {
 	const ns = namespace ?? env.SUBSTRATE_NAMESPACE ?? "cortext";
 	const knobs = readInboxKnobs(env);
 	const disabled = (reason) => emit({
@@ -5891,7 +5891,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 			id: true,
 			shortId: true,
 			subject: true,
-			body: true,
+			...!headersOnly && { body: true },
 			inReplyTo: true,
 			instance: true,
 			tags: true,
@@ -5908,8 +5908,8 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 	let restarts = 0;
 	let snapshotSinceRestart = false;
 	const sinceMs = Date.parse(since);
-	const isNewer = (row) => {
-		const t = Date.parse(row?._metadata?.createdAt);
+	const isNewer = (m) => {
+		const t = Date.parse(m.createdAt);
 		return Number.isNaN(t) || Number.isNaN(sinceMs) || t >= sinceMs;
 	};
 	const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -5952,9 +5952,10 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 					});
 				}
 				const rows = isObj(event.data) ? event.data[key] : void 0;
-				if (Array.isArray(rows)) for (const row of rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b))) {
-					const m = toMsg(row);
-					if (m.held || isNewer(row)) emit(m);
+				if (Array.isArray(rows)) {
+					const pending = rows.filter(isObj).sort((a, b) => sentAt(a) - sentAt(b)).map(toMsg).filter((m) => m.held || isNewer(m));
+					if (snapshot) snapshot(pending);
+					else for (const m of pending) emit(m);
 				}
 			} else if (event.kind === "add") {
 				const row = isObj(event.data) ? event.data[key] : void 0;
@@ -6180,11 +6181,17 @@ const since = v !== void 0 && !v.startsWith("--") && !Number.isNaN(Date.parse(v)
 const { env } = envWithLocalFallback(process.env, { targetDir: sessionRoot(process.cwd()) });
 const auth = createAgentAuth(env);
 if (auth.warning !== null) process.stderr.write(auth.warning);
+const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 await runWatcher({
 	env,
 	since,
+	headersOnly: true,
 	fetchImpl: makeSignedFetch(auth.getAuthHeader),
-	emit: (e) => process.stdout.write(`${JSON.stringify(e)}\n`),
+	emit,
+	snapshot: (messages) => emit({
+		type: "snapshot",
+		messages
+	}),
 	sleep: (ms) => new Promise((r) => setTimeout(r, ms))
 }).catch((err) => {
 	process.stderr.write(`inbox-watch: ${err instanceof Error ? err.stack : String(err)}\n`);

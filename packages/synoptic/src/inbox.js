@@ -10,8 +10,7 @@ import { substrateFetch } from '@mnmal-ai/substrate/client';
 import { MAIL_FIELDS_CLAIM, MAIL_FIELDS_RELAY, takenBy } from './inbox-push.js';
 import { substrateQuery } from './substrate-http.js';
 
-/** One page of unread mail. A full page renders as "50+": the read does not
- *  page, so exactly this many means there may be more. */
+/** One page of unread mail. A single-page read renders a full page as "50+". */
 export const INBOX_LIMIT = 50;
 
 /** The unread count as shown: a full page is a lower bound. */
@@ -52,41 +51,54 @@ export async function loadInbox({
   substrateUrl,
   namespace = 'cortext',
   agentKid,
-  fetchImpl = substrateFetch
+  fetchImpl = substrateFetch,
+  allPages = false,
+  headersOnly = false
 }) {
   const meId = await resolveIdentityId({ substrateUrl, namespace, agentKid, fetchImpl });
   if (meId === null) return null;
-
-  const data = await substrateQuery(
-    substrateUrl,
-    {
-      [`${namespace}/AgentMessage`]: {
-        params: {
-          where: { recipient: { eq: meId }, status: { eq: 'unread' }, archived: { eq: false } },
-          limit: INBOX_LIMIT,
-          orderBy: [{ createdAt: 'asc' }]
-        },
-        fields: {
-          id: true,
-          shortId: true,
-          subject: true,
-          body: true,
-          inReplyTo: true,
-          instance: true,
-          tags: true,
-          ...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
-          _metadata: true
+  const key = `${namespace}/AgentMessage`;
+  const messages = [];
+  const seen = new Set();
+  let cursor;
+  do {
+    let page;
+    const data = await substrateQuery(
+      substrateUrl,
+      {
+        [key]: {
+          params: {
+            where: { recipient: { eq: meId }, status: { eq: 'unread' }, archived: { eq: false } },
+            limit: INBOX_LIMIT,
+            orderBy: allPages ? [{ shortId: 'asc' }] : [{ createdAt: 'asc' }],
+            ...(cursor && { cursor })
+          },
+          fields: {
+            id: true,
+            shortId: true,
+            subject: true,
+            ...(!headersOnly && { body: true, inReplyTo: true, instance: true }),
+            tags: true,
+            ...Object.fromEntries(
+              [...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])
+            ),
+            _metadata: true
+          }
         }
-      }
-    },
-    { fetchImpl }
-  );
-  return data[`${namespace}/AgentMessage`] ?? [];
+      },
+      { fetchImpl, onPagination: (pages) => (page = pages[key]) }
+    );
+    messages.push(...(data[key] ?? []));
+    if (!allPages || !page?.hasMore) break;
+    cursor = page.nextCursor;
+    if (!cursor || seen.has(cursor)) throw new Error('Invalid inbox cursor');
+    seen.add(cursor);
+  } while (cursor);
+  return messages;
 }
 
 /**
- * The inbox as one count line. Bodies are not rendered: mid-turn push and the
- * Stop check deliver them. Mail another session of this identity has claimed is
+ * The inbox as one count line. Mail another session of this identity has claimed is
  * counted apart, as not this session's to act on. Empty → ''.
  */
 export function renderInbox(

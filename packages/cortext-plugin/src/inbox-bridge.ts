@@ -4,12 +4,18 @@ import {
   createBudget,
   laterCursor,
   lineSplitter,
-  renderPushRow,
   urgentNotice
 } from '../../synoptic/src/inbox-push.js';
+import {
+  hasLiveClaim,
+  mailMode,
+  moreReceipts,
+  RECEIPT_LIMIT,
+  workReference
+} from '../../synoptic/src/mail-reference.js';
 import { sessionInstance } from '../../synoptic/src/session.js';
 import type { InboxMessage, WatchEvent } from '../types';
-import { registerMailCard } from './mail-card.js';
+import { type Receipts, registerMailCard, restoreReceipts, showReceipt } from './mail-card.js';
 import { mailCallLine, mailPeerLabel, parseMailSend } from './mail-text.js';
 import {
   newSharePane,
@@ -24,7 +30,6 @@ import { newTodosPane, registerTodos, startTodos } from './todos-pane.js';
 
 const DELIVERED = { plugin: 'cortext', key: 'inboxDelivered' } as const;
 const CURSOR = { plugin: 'cortext', key: 'inboxCursor' } as const;
-const PROMPT_ORIG = { plugin: 'cortext', key: 'inboxPromptCheckOrig' } as const;
 const WAKE = 'New agent mail is above. Read it before continuing.';
 const GRACE_MS = 20_000;
 const RESPAWN_MS = 5_000;
@@ -42,7 +47,7 @@ type Bridge = {
   wakeOn: boolean; // from the watcher's `live` line (D1: off by default)
   toolsInFlight: number;
   failedSpawns: number; // consecutive watcher exits with no `live`, for the respawn backoff
-  holding: boolean; // this watcher run has emitted held mail, so the prompt check must show it
+  receipts: Receipts;
   late: InboxMessage[]; // appended since the latest main-thread step began
   wakes: ReturnType<typeof createBudget>;
   preemptions: ReturnType<typeof createBudget>;
@@ -65,14 +70,6 @@ function wake(b: Bridge, $: EngineInterface): void {
     });
 }
 
-/**
- * The prompt check while the watcher is live: 'off' (it delivers mail itself) until it has emitted
- * held mail, then 'held' (only held mail shows). An operator-set 'off' always stays 'off'.
- */
-function livePromptCheck(b: Bridge, original: string | undefined): string {
-  return b.holding && original !== 'off' ? 'held' : 'off';
-}
-
 async function preempt(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<void> {
   let interrupted = false;
   if (b.turnId !== undefined) {
@@ -90,8 +87,7 @@ type Claim = { outcome: 'won' | 'taken' | 'done' | 'unknown' };
 
 /**
  * Take a message for this session before it is handed over to act on. The module has no signing
- * key, so a helper process makes the call. Anything but a clear answer is 'unknown', which
- * delivers the mail as if there were no claims.
+ * key, so a helper process makes the call. An unknown outcome keeps the reference visible without asserting ownership.
  */
 async function claim(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<Claim> {
   if (b.instance === null || b.cwd === undefined) return { outcome: 'unknown' };
@@ -114,46 +110,50 @@ async function claim(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<Cl
   }
 }
 
-async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<void> {
+async function deliver(
+  b: Bridge,
+  $: EngineInterface,
+  m: InboxMessage,
+  queued: boolean,
+  show = true
+): Promise<void> {
   // Held mail (another server's, not allowlisted) stays unread for the prompt and Stop summaries:
   // not appended, no wake, and the cursor stays put.
   if (m.held) return;
   const { value: ids = [] } = await $.state.get(DELIVERED);
-  if (ids.includes(m.id)) return;
-  // Re-read on every delivery: /clear gives the session a new id without raising session.start.
-  if (b.instance !== null) b.instance = sessionInstance(await $.session.id());
-  const now = await $.clock.now();
-  // Mail is claimed only when this session is about to act on it: a running turn reads the row at
-  // its next step, and a wake starts a turn for it. An idle session that will not wake claims
-  // nothing, so a chat left open cannot hold mail it is not working on. Urgent mail is not claimed.
-  let wakeNow = false;
-  let handing = b.turnId !== undefined;
-  if (!handing && b.interactive && b.wakeOn && !m.fromSelf && !m.urgent) {
-    if (b.waking)
-      handing = true; // rides the wake already pending, which spends nothing (D1)
-    else if (b.wakes.take(m, now)) handing = wakeNow = true;
-  }
-  // Not claimed at all when the session is idle and will not wake, or the mail is its own or urgent.
-  const outcome = handing && !m.fromSelf && !m.urgent ? (await claim(b, $, m)).outcome : 'unknown';
-  if (outcome === 'taken' || outcome === 'done') {
-    // Another session has it, or it is closed: not shown here, and not fetched again.
-    await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt));
+  if (ids.includes(m.id)) {
+    if (show && !b.receipts.has(`mail-${m.shortId}`)) await showReceipt(b.receipts, $, m);
     return;
   }
-  const shown =
-    outcome === 'won' ? { ...m, claimedBy: b.instance, claimedAt: new Date(now).toISOString() } : m;
+  if (show) await showReceipt(b.receipts, $, m);
+  if (!m.fromSelf) await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external));
+  await update($, DELIVERED, (prev) => [...(prev ?? []), m.id].slice(-500));
+  await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt));
+  if (m.fromSelf || mailMode(m) !== 'Work' || (queued && !(b.interactive && b.wakeOn))) return;
+
+  // Only a running turn or a budgeted wake takes work. The next prompt or
+  // Stop can still claim it if this session is idle.
+  b.instance = sessionInstance(await $.session.id());
+  if (!b.instance) return;
+  const now = await $.clock.now();
+  if (hasLiveClaim(m, now)) return;
+  let wakeNow = false;
+  if (b.turnId === undefined) {
+    if (!b.interactive) return;
+    if (!m.urgent && !b.waking) {
+      if (!b.wakeOn || !b.wakes.take(m, now)) return;
+      wakeNow = true;
+    }
+  }
+  const { outcome } = await claim(b, $, m);
+  if (outcome === 'taken' || outcome === 'done') return;
   await $.session.append({
     message: {
       type: 'user',
-      content: [
-        { type: 'text', text: renderPushRow(shown, b.ns, { instance: b.instance, nowMs: now }) }
-      ]
+      content: [{ type: 'text', text: workReference([{ ...m, outcome }], b.ns, b.instance) }]
     }
   });
-  if (!m.fromSelf) await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external));
-  await update($, DELIVERED, (prev) => [...(prev ?? []), m.id].slice(-500));
-  await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt)); // never moves back
-  if (m.fromSelf || !b.interactive) return;
+  if (!b.interactive) return;
   if (m.urgent && b.preemptions.take(m, now)) {
     if (b.turnId === undefined || b.toolsInFlight === 0) return preempt(b, $, m);
     // A tool call is in flight: give it the grace period, unless the row lands or the mail is handled first.
@@ -170,24 +170,11 @@ async function deliver(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<
   else if (wakeNow || (m.urgent && b.wakeOn && !b.waking && b.wakes.take(m, now))) wake(b, $);
 }
 
-/**
- * SYNOPTIC_INBOX_PROMPT_CHECK as the session first found it. A hot reload re-runs session.start
- * while the old watcher has set it to 'off' or 'held', and the old module cannot restore it after unload, so
- * the first reading is kept in $.state (which survives a reload) and written once (ifVersion 0).
- * $.state cannot hold undefined, so null stands for unset.
- */
-async function originalPromptCheck($: EngineInterface): Promise<string | undefined> {
-  const held = await $.state.get(PROMPT_ORIG);
-  if (held.version > 0) return held.value ?? undefined;
-  const now = await $.env.get('SYNOPTIC_INBOX_PROMPT_CHECK');
-  await $.state.set(PROMPT_ORIG, now ?? null, { ifVersion: 0 });
-  return now;
-}
-
 export const register: Register = (on) => {
   const todos = newTodosPane();
   registerTodos(on, todos);
-  registerMailCard(on);
+  const receipts: Receipts = new Map();
+  registerMailCard(on, receipts);
   const share = newSharePane();
   registerShare(on, share);
   const b: Bridge = {
@@ -200,7 +187,7 @@ export const register: Register = (on) => {
     wakeOn: false,
     toolsInFlight: 0,
     failedSpawns: 0,
-    holding: false,
+    receipts,
     late: [],
     wakes: createBudget({ perHour: 6, perThread: 2 }), // D1
     preemptions: createBudget({ perHour: 3 }), // D4
@@ -222,13 +209,14 @@ export const register: Register = (on) => {
     b.instance = sessionInstance(await $.session.id());
     b.cwd = e.cwd;
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
+    await restoreReceipts(b.receipts, $).catch(() => {});
     const bootAt = await $.clock.now();
-    const promptCheck = await originalPromptCheck($); // restored when the watcher drops
+    await $.env.set('SYNOPTIC_INBOX_BRIDGE', undefined);
 
     const run = async (): Promise<void> => {
       const { value: cursor } = await $.state.get(CURSOR);
       // With no cursor the whole unread inbox is read: mail that was waiting when the session
-      // started is delivered too, as cold-start only counts it.
+      // started gets a receipt too.
       const since = cursor ?? new Date(0).toISOString();
       const isQueued = (m: InboxMessage) =>
         cursor === undefined && Date.parse(m.createdAt) < bootAt - SKEW_MS;
@@ -246,17 +234,15 @@ export const register: Register = (on) => {
             continue;
           }
           for (const ev of split(piece.text) as WatchEvent[]) {
-            if (ev.type === 'message') {
-              // Waiting mail is for a session that can wake for it. A headless run, or one with
-              // wake off, leaves it to the prompt and Stop checks. Held mail is never delivered.
-              if (!ev.held && isQueued(ev) && !(b.interactive && b.wakeOn)) continue;
-              await deliver(b, $, ev);
-              if (ev.held && !b.holding) {
-                b.holding = true;
-                // The backlog is emitted after `live`, so the switch from 'off' happens here.
-                if (wentLive)
-                  await $.env.set('SYNOPTIC_INBOX_PROMPT_CHECK', livePromptCheck(b, promptCheck));
-              }
+            if (ev.type === 'snapshot') {
+              const { value: ids = [] } = await $.state.get(DELIVERED);
+              const fresh = ev.messages.filter((m) => !m.held && !ids.includes(m.id));
+              const hidden = fresh.length - RECEIPT_LIMIT;
+              for (const [i, m] of fresh.entries())
+                await deliver(b, $, m, isQueued(m), i >= hidden);
+              if (hidden > 0) $.ui.log(moreReceipts(hidden));
+            } else if (ev.type === 'message') {
+              await deliver(b, $, ev, isQueued(ev));
             } else if (ev.type === 'handled') b.late = b.late.filter((x) => x.id !== ev.id);
             else if (ev.type !== 'status')
               continue; // an unknown line changes nothing
@@ -271,12 +257,8 @@ export const register: Register = (on) => {
                 b.failedSpawns = 0;
               }
               if (ev.config !== undefined) b.wakeOn = ev.config.wake;
-              // D2, Q3 measured: a module's $.env.set IS visible to a later settings
-              // command hook, so the UserPromptSubmit seam stands down while live.
-              await $.env.set(
-                'SYNOPTIC_INBOX_PROMPT_CHECK',
-                ev.state === 'live' ? livePromptCheck(b, promptCheck) : promptCheck
-              );
+              // Keep the next prompt available for idle work, without a second receipt.
+              await $.env.set('SYNOPTIC_INBOX_BRIDGE', ev.state === 'live' ? 'live' : undefined);
             }
           }
           if (disabled) break;
@@ -284,8 +266,7 @@ export const register: Register = (on) => {
       } catch (err) {
         $.ui.log(`inbox watcher: ${String(err)}`, { to: 'debug' });
       }
-      b.holding = false;
-      await $.env.set('SYNOPTIC_INBOX_PROMPT_CHECK', promptCheck);
+      await $.env.set('SYNOPTIC_INBOX_BRIDGE', undefined);
       if (disabled) return;
       // A watcher that exits without ever going live (a spawn failure, a crash at boot) backs
       // off 5 s × 2^n up to 5 min; one that went live respawns in 5 s.

@@ -210,8 +210,12 @@ pattern, pointing at the synoptic entries:
   while idle is injected additively, never blocking. Kill switch:
   `SYNOPTIC_INBOX_PROMPT_CHECK=off`.
 
-Both are silent no-ops without identity and on any transport failure — a
-down Substrate never wedges a session at its seams.
+Use these standalone entries for Muse. The prompt prints plain text and
+Stop prints the one-shot JSON decision. The Claude Code bundles use a
+different, display-aware protocol. Muse, OpenCode, OMP and Pi treat
+`mail:fyi`, `mail:decision` and `mail:work` as ordinary mail.
+
+Both entries remain silent without identity or when the inbox cannot be read.
 
 ## Step 8 — write the first anchor, then confirm
 
