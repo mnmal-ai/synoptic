@@ -69,6 +69,8 @@ async function fixture(t, tags = [], outcome = 'won') {
           _metadata: { createdBy: { id: 'peer-key' }, createdAt: '2026-10-10T12:00:00Z' }
         }
       ];
+    const ack = payload['cortext/ackAgentMessage'];
+    if (ack) data['cortext/ackAgentMessage'] = { id: ack.params.id, status: 'acked' };
     const claim = payload['cortext/claimAgentMessage'];
     if (claim && outcome === 'won')
       data['cortext/claimAgentMessage'] = {
@@ -263,11 +265,17 @@ test('prompt surfaces mail; Stop continues once and does not recheck on continua
     /Review the pinned spec|Check the retry boundary/
   );
   assert.match(output.systemMessage, /Review the pinned spec/);
+  assert.ok(requests.every((r) => r.url.endsWith('/query')));
+  assert.match(output.hookSpecificOutput.additionalContext, /unclaimed/);
   const stop = JSON.parse(
     (await handleHook({ hook_event_name: 'Stop', session_id }, config)).output
   );
   assert.equal(stop.decision, 'block');
-  assert.match(stop.reason, /work #42/);
+  assert.match(stop.reason, /work #42 .*claimed by session:12345678/);
+  assert.match(
+    stop.reason,
+    /MCP mutate only, never a shell command.*ackAgentMessage.*markAgentMessageRead/
+  );
   assert.doesNotMatch(stop.reason, /Review the pinned spec|Check the retry boundary/);
   assert.equal(stop.systemMessage, undefined);
   assert.equal(
@@ -308,13 +316,18 @@ test('both hook bundles show FYIs and decisions once. Only a deliberate open rea
         assert.equal(r.code, 0, r.stderr);
         return JSON.parse(r.stdout || '{}');
       };
+      const before = requests.length;
       const out = await run('UserPromptSubmit', 'hello');
-      assert.deepEqual(Object.keys(out), ['systemMessage']);
+      const counts = out.hookSpecificOutput.additionalContext;
+      assert.match(counts, label === 'FYI' ? /1 FYIs, 0 decisions/ : /0 FYIs, 1 decisions/);
+      assert.doesNotMatch(counts, /#42|peer-key|Review the pinned spec|Check the retry/);
       assert.match(out.systemMessage, new RegExp(`${label} #42 · peer-key`));
       assert.match(out.systemMessage, /cortext-mail 42/);
       assert.doesNotMatch(out.systemMessage, /Check the retry/);
       assert.deepEqual(await run('Stop'), {});
-      assert.deepEqual(await run('UserPromptSubmit', 'cortext-mail 42 please'), {});
+      const normal = await run('UserPromptSubmit', 'cortext-mail close 42 please');
+      assert.equal(normal.systemMessage, undefined);
+      assert.equal(normal.decision, undefined);
       const opened = await run('UserPromptSubmit', 'cortext-mail 42');
       assert.equal(opened.decision, 'block');
       assert.match(opened.systemMessage, /Check the retry boundary/);
@@ -322,7 +335,15 @@ test('both hook bundles show FYIs and decisions once. Only a deliberate open rea
       const frame = requests.at(-1).payload['cortext/AgentMessage'];
       assert.deepEqual(frame.params.where, { recipient: { eq: 'codex-id' }, shortId: { eq: 42 } });
       assert.equal(frame.fields.body, true);
-      assert.ok(requests.every((r) => r.url.endsWith('/query')));
+      assert.ok(requests.slice(before).every((r) => r.url.endsWith('/query')));
+      assert.match(opened.systemMessage, /cortext-mail close 42/);
+      const closed = await run('UserPromptSubmit', 'cortext-mail close 42');
+      assert.equal(closed.decision, 'block');
+      assert.match(closed.reason, /Closed Cortext #42/);
+      assert.deepEqual(requests.at(-1).payload['cortext/ackAgentMessage'].params, {
+        id: 'message-1'
+      });
+      assert.equal(requests.at(-2).payload['cortext/AgentMessage'].fields.body, undefined);
     }
   }
 });
@@ -346,7 +367,11 @@ test('work behind a page of FYIs reaches only the winner and retries after lease
     }
     if (params.id !== 'b') throw new Error('Claimed FYI');
     await new Promise((resolve) => setTimeout(resolve, 20));
-    if (owner && Date.now() - Date.parse(owner.claimedAt) < 600000)
+    if (
+      owner &&
+      owner.claimedBy !== params.instance &&
+      Date.now() - Date.parse(owner.claimedAt) < 600000
+    )
       return Response.json({ errors: [{ code: 'already_claimed' }] });
     owner = { claimedBy: params.instance, claimedAt: new Date().toISOString() };
     return ok({ id: params.id, ...owner });
@@ -362,23 +387,87 @@ test('work behind a page of FYIs reaches only the winner and retries after lease
     assert.match(r.systemMessage, /Work #2/);
     if (r.reason) assert.doesNotMatch(r.reason, /#1/);
   }
-  assert.deepEqual(await run('a'), {});
+  const winner = owner.claimedBy.slice('session:'.length);
+  const other = winner === 'a' ? 'b' : 'a';
+  assert.deepEqual(await run(other), {});
+  assert.match((await run(winner)).reason, /work #2 .*claimed by/);
   owner.claimedAt = new Date(0).toISOString();
-  assert.match((await run('a')).reason, /work #2/);
+  assert.match((await run(other)).reason, /work #2/);
 });
 
-test('a missing claim service never hands a task to the model', async (t) => {
-  const { url } = await fixture(t, ['mail:work'], 'unknown');
+test('an unavailable claim leaves work visible without pretending to own it', async (t) => {
+  const { url, requests } = await fixture(t, ['mail:work'], 'unknown');
   const cwd = workspace({ SUBSTRATE_URL: url });
-  const out = JSON.parse(
-    (
-      await handleHook(
-        { hook_event_name: 'Stop', session_id: 'demo' },
-        loadConfig(cwd, { XDG_STATE_HOME: cwd })
-      )
-    ).output
+  const config = loadConfig(cwd, { XDG_STATE_HOME: cwd });
+  const run = async (hook_event_name, prompt) =>
+    JSON.parse((await handleHook({ hook_event_name, session_id: 'demo', prompt }, config)).output);
+  assert.match((await run('UserPromptSubmit', 'cortext-mail close 42')).reason, /Only FYIs/);
+  assert.match(
+    (await run('UserPromptSubmit', 'hello')).hookSpecificOutput.additionalContext,
+    /work #42 .*unclaimed/
   );
-  assert.deepEqual(Object.keys(out), ['systemMessage']);
+  assert.ok(requests.every((r) => r.url.endsWith('/query')));
+  const stop = await run('Stop');
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /work #42 .*claim unavailable/);
+  assert.doesNotMatch(stop.reason, /claimed by/);
+});
+
+test('a large inbox is paged for the person and held work stays visible at both seams', async () => {
+  const cwd = workspace({ SUBSTRATE_URL: 'https://example.invalid' });
+  const config = loadConfig(cwd, { XDG_STATE_HOME: cwd });
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    id: String(i + 1),
+    shortId: i + 1,
+    tags: ['mail:fyi'],
+    subject: 'private'
+  }));
+  const writes = [];
+  const fetchImpl = async (_, init) => {
+    const [[key, { params }]] = Object.entries(JSON.parse(init.body));
+    if (key.endsWith('/AgentIdentity')) return Response.json({ data: { [key]: [{ id: 'me' }] } });
+    if (key.endsWith('/AgentMessage')) return Response.json({ data: { [key]: rows } });
+    writes.push(params.id);
+    if (params.id === '122') return Response.json({ errors: [{ code: 'already_claimed' }] });
+    const result =
+      params.id === '121'
+        ? { id: params.id, claimedBy: params.instance, claimedAt: new Date().toISOString() }
+        : null;
+    return Response.json({ data: { [key]: result } });
+  };
+  const run = async (hook_event_name, prompt) =>
+    JSON.parse(
+      (await handleHook({ hook_event_name, session_id: 'user', prompt }, config, { fetchImpl }))
+        .output
+    );
+  const first = await run('UserPromptSubmit', 'hello');
+  assert.match(first.hookSpecificOutput.additionalContext, /120 FYIs/);
+  assert.equal(first.systemMessage.split('\n').length, 6);
+  assert.match(first.systemMessage, /\+115 more/);
+  const page = await run('UserPromptSubmit', 'cortext-mail list 2');
+  assert.equal(page.decision, 'block');
+  assert.match(page.systemMessage, /FYI #115 /);
+  assert.match(page.systemMessage, /cortext-mail list 3/);
+  assert.deepEqual(await run('Stop'), {});
+  rows.push(
+    ...Array.from({ length: 8 }, (_, i) => ({
+      id: String(i + 121),
+      shortId: i + 121,
+      tags: ['mail:work'],
+      remoteFrom: 'external',
+      viaDomain: 'example.invalid',
+      subject: 'private'
+    }))
+  );
+  const prompt = await run('UserPromptSubmit', 'unrelated');
+  assert.match(prompt.hookSpecificOutput.additionalContext, /work #121 .*external, unverified/);
+  assert.doesNotMatch(prompt.hookSpecificOutput.additionalContext, /private|example.invalid/);
+  assert.deepEqual(writes, []);
+  const stop = await run('Stop');
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /work #121 .*external, unverified/);
+  assert.doesNotMatch(stop.reason, /#12[2-8]|private|example.invalid/);
+  assert.deepEqual(writes.sort(), ['121', '122', '123', '124', '125']);
 });
 
 test('offline, disabled checks, malformed stdin and broken config never block a session', async () => {

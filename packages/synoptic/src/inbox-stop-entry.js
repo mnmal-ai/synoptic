@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Human receipts use systemMessage. Only work this session won reaches the model.
+// Stop-hook executable: blocks the stop once (JSON decision on stdout) when
+// unread agent mail exists; silent allow otherwise. See ./inbox-hooks.js.
 import { createAgentAuth, makeSignedFetch } from './agent-auth.js';
 import { readHookStdin } from './hook-io.js';
+import { stopHookDecision } from './inbox-hooks.js';
 import { envWithLocalFallback } from './local-env.js';
-import { mailHook } from './mail-hook.js';
 import { sessionRoot } from './scope.js';
 
 try {
@@ -22,8 +23,12 @@ try {
   // broken key degrades VISIBLY; without this the inbox simply stops rendering
   // under a read-gated deployment and nothing says why.
   if (auth.warning !== null) process.stderr.write(auth.warning);
-  const out = await mailHook({ input, env, fetchImpl: makeSignedFetch(auth.getAuthHeader) });
-  if (Object.keys(out).length) process.stdout.write(JSON.stringify(out));
+  const out = await stopHookDecision({
+    input,
+    env,
+    fetchImpl: makeSignedFetch(auth.getAuthHeader)
+  });
+  if (out !== null) process.stdout.write(out);
 } catch {
   // Any failure = allow the stop. A hook bug must never wedge a session.
 }

@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readHookStdin } from '../../synoptic/src/hook-io.js';
 import { loadConfig } from './config.js';
-import { handleHook } from './hook.js';
+import { handleHook, hookFallback } from './hook.js';
 
+let input;
 try {
-  const input = await readHookStdin();
+  input = await readHookStdin();
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
   const version = JSON.parse(
     readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')
@@ -23,5 +24,5 @@ try {
   const why =
     error?.code === 'TRACKED' ? error.message : 'check .codex/cortext.local.json settings';
   process.stderr.write(`Cortext hook unavailable; ${why}.\n`);
-  process.stdout.write('{}');
+  process.stdout.write(hookFallback(input));
 }

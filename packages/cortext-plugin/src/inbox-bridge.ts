@@ -6,10 +6,16 @@ import {
   lineSplitter,
   urgentNotice
 } from '../../synoptic/src/inbox-push.js';
-import { hasLiveClaim, mailMode, workReference } from '../../synoptic/src/mail-reference.js';
+import {
+  hasLiveClaim,
+  mailMode,
+  moreReceipts,
+  RECEIPT_LIMIT,
+  workReference
+} from '../../synoptic/src/mail-reference.js';
 import { sessionInstance } from '../../synoptic/src/session.js';
 import type { InboxMessage, WatchEvent } from '../types';
-import { type Receipts, registerMailCard, showReceipt } from './mail-card.js';
+import { type Receipts, registerMailCard, restoreReceipts, showReceipt } from './mail-card.js';
 import { mailCallLine, mailPeerLabel, parseMailSend } from './mail-text.js';
 import {
   newSharePane,
@@ -81,7 +87,7 @@ type Claim = { outcome: 'won' | 'taken' | 'done' | 'unknown' };
 
 /**
  * Take a message for this session before it is handed over to act on. The module has no signing
- * key, so a helper process makes the call. Unknown leaves work for a later hook.
+ * key, so a helper process makes the call. An unknown outcome keeps the reference visible without asserting ownership.
  */
 async function claim(b: Bridge, $: EngineInterface, m: InboxMessage): Promise<Claim> {
   if (b.instance === null || b.cwd === undefined) return { outcome: 'unknown' };
@@ -108,21 +114,25 @@ async function deliver(
   b: Bridge,
   $: EngineInterface,
   m: InboxMessage,
-  queued: boolean
+  queued: boolean,
+  show = true
 ): Promise<void> {
   // Held mail (another server's, not allowlisted) stays unread for the prompt and Stop summaries:
   // not appended, no wake, and the cursor stays put.
   if (m.held) return;
   const { value: ids = [] } = await $.state.get(DELIVERED);
-  if (ids.includes(m.id)) return;
-  await showReceipt(b.receipts, $, m);
+  if (ids.includes(m.id)) {
+    if (show && !b.receipts.has(`mail-${m.shortId}`)) await showReceipt(b.receipts, $, m);
+    return;
+  }
+  if (show) await showReceipt(b.receipts, $, m);
   if (!m.fromSelf) await shareMail(b.share, $, 'in', mailPeerLabel(m.from, m.external));
   await update($, DELIVERED, (prev) => [...(prev ?? []), m.id].slice(-500));
   await update($, CURSOR, (prev) => laterCursor(prev, m.createdAt));
   if (m.fromSelf || mailMode(m) !== 'Work' || (queued && !(b.interactive && b.wakeOn))) return;
 
   // Only a running turn or a budgeted wake takes work. The next prompt or
-  // Stop can still claim it if this session is idle or the helper failed.
+  // Stop can still claim it if this session is idle.
   b.instance = sessionInstance(await $.session.id());
   if (!b.instance) return;
   const now = await $.clock.now();
@@ -135,11 +145,12 @@ async function deliver(
       wakeNow = true;
     }
   }
-  if ((await claim(b, $, m)).outcome !== 'won') return;
+  const { outcome } = await claim(b, $, m);
+  if (outcome === 'taken' || outcome === 'done') return;
   await $.session.append({
     message: {
       type: 'user',
-      content: [{ type: 'text', text: workReference([m.shortId], b.ns, b.instance) }]
+      content: [{ type: 'text', text: workReference([{ ...m, outcome }], b.ns, b.instance) }]
     }
   });
   if (!b.interactive) return;
@@ -198,6 +209,7 @@ export const register: Register = (on) => {
     b.instance = sessionInstance(await $.session.id());
     b.cwd = e.cwd;
     b.ns = (await $.env.get('SUBSTRATE_NAMESPACE')) || 'cortext';
+    await restoreReceipts(b.receipts, $).catch(() => {});
     const bootAt = await $.clock.now();
     await $.env.set('SYNOPTIC_INBOX_BRIDGE', undefined);
 
@@ -222,7 +234,14 @@ export const register: Register = (on) => {
             continue;
           }
           for (const ev of split(piece.text) as WatchEvent[]) {
-            if (ev.type === 'message') {
+            if (ev.type === 'snapshot') {
+              const { value: ids = [] } = await $.state.get(DELIVERED);
+              const fresh = ev.messages.filter((m) => !m.held && !ids.includes(m.id));
+              const hidden = fresh.length - RECEIPT_LIMIT;
+              for (const [i, m] of fresh.entries())
+                await deliver(b, $, m, isQueued(m), i >= hidden);
+              if (hidden > 0) $.ui.log(moreReceipts(hidden));
+            } else if (ev.type === 'message') {
               await deliver(b, $, ev, isQueued(ev));
             } else if (ev.type === 'handled') b.late = b.late.filter((x) => x.id !== ev.id);
             else if (ev.type !== 'status')

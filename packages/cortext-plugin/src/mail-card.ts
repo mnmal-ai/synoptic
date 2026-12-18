@@ -1,7 +1,7 @@
 import type { EngineInterface, On, RenderElement } from 'claude-code';
 import { atom, read, update } from 'claude-code';
 import { stripBodyControls } from '../../synoptic/src/inbox-push.js';
-import { receipt } from '../../synoptic/src/mail-reference.js';
+import { closeHint, receipt } from '../../synoptic/src/mail-reference.js';
 import type { InboxMessage } from '../types';
 import { el } from './el.js';
 import { parseMailRow, parseMailSend } from './mail-text.js';
@@ -26,12 +26,34 @@ function toggler($: EngineInterface, id: string): () => Promise<unknown> {
 type Receipt = { header: string; full: string; id: string; body?: string };
 export type Receipts = Map<string, Receipt>;
 
+const placed = { plugin: 'cortext', key: 'mailPlaced' } as const;
+
+// Re-place the same rows after a module reload. Keep headers in session
+// state, and discard any expanded body with the old module.
+export async function restoreReceipts(rows: Receipts, $: EngineInterface) {
+  const { value: ids = [] } = await $.state.get(placed);
+  for (const id of ids) {
+    if (rows.has(id)) continue;
+    const { value } = await $.state.get({ plugin: 'cortext', key: 'mailReceipt', id });
+    if (!value) continue;
+    rows.set(id, { ...value });
+    await $.ui.place({ id });
+  }
+}
+
 export async function showReceipt(rows: Receipts, $: EngineInterface, m: InboxMessage) {
   const id = `mail-${m.shortId}`;
   const header = receipt(m);
-  rows.set(id, { header, full: receipt(m, true), id: m.id });
+  const row = { header, full: receipt(m, true) + closeHint(m), id: m.id };
+  rows.set(id, { ...row });
   try {
-    if ((await $.ui.place({ id })).isPlaced) return;
+    await $.state.set({ plugin: 'cortext', key: 'mailReceipt', id }, row);
+    if ((await $.ui.place({ id })).isPlaced) {
+      await update($, placed, (prev) =>
+        [...(prev ?? []).filter((key) => key !== id), id].slice(-500)
+      );
+      return;
+    }
   } catch {
     // An older host may have only ui.log.
   }
@@ -55,7 +77,10 @@ async function toggleReceipt($: EngineInterface, row: Receipt, id: string) {
       return;
     }
   }
-  await toggler($, id)();
+  await update($, openMail, (prev) => {
+    const ids = (prev ?? []).filter((key) => key !== id);
+    return row.body === undefined ? ids : [...ids, id].slice(-200);
+  });
 }
 
 export function registerMailCard(on: On, rows: Receipts): void {

@@ -638,12 +638,66 @@ test('an idle session that will not wake claims nothing and still shows the mail
   expect(h.placed).toEqual(['mail-1']);
 });
 
-test('a failed claim leaves a receipt without a wake', async ($, on) => {
+test('an unknown claim still delivers a reference, with no claim of ownership', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1)]], { claim: () => 'unknown' });
   await start($, h);
-  expect(h.appended).toEqual([]);
+  expect(h.appended[0]).toContain('work #1 (claim unavailable)');
   expect(h.placed).toEqual(['mail-1']);
+  expect(h.submitted).toHaveLength(1);
+});
+
+test('snapshot receipts are capped independently of later arrivals', async ($, on) => {
+  const batch = Array.from({ length: 120 }, (_, i) => msg(i + 1, { tags: ['mail:fyi'] }));
+  const h = harness(on, [
+    [LIVE(), { type: 'snapshot', messages: batch }, msg(121, { tags: ['mail:decision'] })]
+  ]);
+  await start($, h);
+  expect(h.placed).toEqual([
+    'mail-116',
+    'mail-117',
+    'mail-118',
+    'mail-119',
+    'mail-120',
+    'mail-121'
+  ]);
+  expect(h.logs).toEqual(['+115 more · cortext-mail list']);
+  expect(h.claims).toEqual([]);
   expect(h.submitted).toEqual([]);
+});
+
+test('a reloaded module re-places a previously delivered header without claiming again', async ($, on) => {
+  const h = harness(on, [[LIVE(), msg(1)]]);
+  const put = (key: string, value: unknown) => h.state.set(`cortext/${key}`, { value, version: 1 });
+  on('mcp.call', () => ({
+    value: {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            data: { 'cortext/AgentMessage': [{ body: 'original after reload' }] }
+          })
+        }
+      ],
+      isError: false
+    }
+  }));
+  put('inboxDelivered/', ['u1']);
+  put('mailPlaced/', ['mail-1']);
+  put('mailReceipt/mail-1', { id: 'u1', header: 'saved receipt', full: 'saved receipt' });
+  await start($, h);
+  expect(h.placed).toEqual(['mail-1']);
+  const ui = await $.ui.mount({
+    plugin: 'cortext',
+    component: 'Placed',
+    requestId: 'mail-1',
+    surface: 'desktop',
+    props: { plugin: 'cortext', id: 'mail-1' }
+  });
+  expect(JSON.stringify(await ui.drawn())).toContain('saved receipt');
+  await ui.press({ key: 'mail-1-toggle' });
+  expect(JSON.stringify(await ui.drawn())).toContain('original after reload');
+  await ui.unmount();
+  expect(h.claims).toEqual([]);
 });
 
 test('urgent work still requires a claim and mail from this identity never claims', async ($, on) => {
