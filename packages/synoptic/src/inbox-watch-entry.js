@@ -21,6 +21,7 @@ if (auth.warning !== null) process.stderr.write(auth.warning);
 await runWatcher({
   env,
   since,
+  headersOnly: true,
   fetchImpl: makeSignedFetch(auth.getAuthHeader),
   emit: (e) => process.stdout.write(`${JSON.stringify(e)}\n`),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms))

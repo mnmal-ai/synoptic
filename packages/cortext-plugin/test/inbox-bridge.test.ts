@@ -27,6 +27,7 @@ const msg = (n: number, extra: Ev = {}): Ev => ({
   ...extra
 });
 const LIVE = (wake = true): Ev => ({ type: 'status', state: 'live', config: { wake } });
+const BRIDGE = 'SYNOPTIC_INBOX_BRIDGE';
 const PROMPT_CHECK = 'SYNOPTIC_INBOX_PROMPT_CHECK';
 
 type Options = {
@@ -58,6 +59,11 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
   const state = new Map<string, { value: unknown; version: number }>();
   const held: (() => void)[] = [];
   const logs: string[] = [];
+  const placed: string[] = [];
+  on('ui.place', (_$: unknown, e: { id: string }) => {
+    placed.push(e.id);
+    return { value: { isPlaced: true, requestId: e.id } };
+  });
   const queue = [...script, ...(opts.respawn ?? [])];
   const addr = (e: { plugin: string; key: string; id?: string }) =>
     `${e.plugin}/${e.key}/${e.id ?? ''}`;
@@ -123,15 +129,27 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
     else env.set(e.name, e.value);
     return { value: undefined };
   });
-  on('state.get', async (_$: unknown, e: { plugin: string; key: string; id?: string }) => ({
-    value: state.get(addr(e)) ?? { value: undefined, version: 0 }
-  }));
+  on(
+    'state.get',
+    async (
+      _$: unknown,
+      e: { plugin: string; key: string; id?: string },
+      next: (e: unknown) => Promise<unknown>
+    ) =>
+      e.key === 'mailOpen'
+        ? next(e)
+        : {
+            value: state.get(addr(e)) ?? { value: undefined, version: 0 }
+          }
+  );
   on(
     'state.set',
     async (
       _$: unknown,
-      e: { plugin: string; key: string; id?: string; value: unknown; ifVersion?: number }
+      e: { plugin: string; key: string; id?: string; value: unknown; ifVersion?: number },
+      next: (e: unknown) => Promise<unknown>
     ) => {
+      if (e.key === 'mailOpen') return next(e);
       const prev = state.get(addr(e)) ?? { value: undefined, version: 0 };
       if (e.ifVersion !== undefined && e.ifVersion !== prev.version)
         return { value: { isSet: false, version: prev.version } };
@@ -148,7 +166,19 @@ function harness(on: any, script: Line[][], opts: Options = {}) {
     for (const release of held.splice(0)) release();
     await clock.settle();
   };
-  return { logs, clock, appended, submitted, aborted, env, state, spawns, claims, releaseSubmits };
+  return {
+    logs,
+    placed,
+    clock,
+    appended,
+    submitted,
+    aborted,
+    env,
+    state,
+    spawns,
+    claims,
+    releaseSubmits
+  };
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the engine's `$` as the kit hands it
@@ -180,15 +210,65 @@ const complete = ($: Engine, turnId: string, reason: 'answer' | 'aborted') =>
     durationMs: 0,
     isAborted: reason === 'aborted'
   });
-const ROW = '[cortext inbox · new mail #1 · signed by peer@Host';
+test('every FYI and decision has an inline receipt. Opening reads the original only for the person', async ($, on) => {
+  const h = harness(on, [
+    [LIVE(), msg(1, { tags: ['mail:fyi'], urgent: true }), msg(2, { tags: ['mail:decision'] })]
+  ]);
+  const reads: string[] = [];
+  const original = `Exact first line\n${'z'.repeat(1300)}Last question?`;
+  on('mcp.call', (_$, e) => {
+    reads.push(JSON.stringify(e.args));
+    return {
+      value: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ data: { 'cortext/AgentMessage': [{ body: original }] } })
+          }
+        ],
+        isError: false
+      }
+    };
+  });
+  await $.turn.start({ text: 'work', turnId: 't1' });
+  await start($, h);
+  expect(h.placed).toEqual(['mail-1', 'mail-2']);
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'cortext',
+      component: 'Placed',
+      requestId: 'mail-1',
+      surface,
+      props: { plugin: 'cortext', id: 'mail-1' }
+    });
+    const closed = JSON.stringify(await ui.drawn());
+    expect(closed).toContain('FYI #1 · peer@Host · s1');
+    expect(closed).not.toContain('Last question?');
+    await ui.press({ key: 'mail-1-toggle' });
+    expect(h.logs).toEqual([]);
+    expect(reads.at(-1)).toContain('"eq":"u1"');
+    expect(JSON.stringify(await ui.drawn())).toContain('Last question?');
+    await ui.press({ key: 'mail-1-toggle' });
+    expect(JSON.stringify(await ui.drawn())).not.toContain('Last question?');
+    await ui.unmount();
+  }
+  expect(reads).toHaveLength(2);
+  expect(reads[0]).toContain('"eq":"u1"');
+  expect(h.claims).toEqual([]);
+  expect(h.appended).toEqual([]);
+  expect(h.submitted).toEqual([]);
+  expect(h.aborted).toEqual([]);
+});
 
 test('mid-turn mail is appended and nothing is submitted', async ($, on) => {
-  const h = harness(on, [[LIVE(), msg(1)]]);
+  const h = harness(on, [[LIVE(), msg(1, { subject: 'private subject', body: 'private body' })]]);
   await $.turn.start({ text: 'work', turnId: 't1' });
   await start($, h);
   expect(h.logs).toEqual([]);
   expect(h.appended).toHaveLength(1);
-  expect(h.appended[0]).toContain(ROW);
+  expect(h.appended[0]).toContain('work #1');
+  expect(h.appended[0]).not.toContain('private');
+  expect(h.placed).toEqual(['mail-1']);
   expect(h.submitted).toEqual([]);
 });
 
@@ -199,10 +279,11 @@ test('idle mail wakes once per burst when wake is on', async ($, on) => {
   expect(h.submitted).toHaveLength(1);
 });
 
-test('with wake off (the shipped default), idle mail is appended without a wake', async ($, on) => {
+test('with wake off (the shipped default), idle mail leaves a receipt without a wake', async ($, on) => {
   const h = harness(on, [[LIVE(false), msg(1)]]);
   await start($, h);
-  expect(h.appended).toHaveLength(1);
+  expect(h.appended).toEqual([]);
+  expect(h.placed).toEqual(['mail-1']);
   expect(h.submitted).toEqual([]);
 });
 
@@ -219,7 +300,7 @@ test('mail waiting at session start is asked for, claimed, and wakes once', asyn
   expect(h.submitted).toHaveLength(1);
 });
 
-test('waiting mail another session has taken neither shows nor wakes', async ($, on) => {
+test('waiting mail another session has taken only shows a receipt', async ($, on) => {
   const h = harness(on, [[LIVE(true), queued(1)]], { claim: () => 'taken' });
   await start($, h);
   expect(h.appended).toEqual([]);
@@ -229,7 +310,8 @@ test('waiting mail another session has taken neither shows nor wakes', async ($,
 test('waiting mail is left alone with wake off, and new mail still arrives', async ($, on) => {
   const h = harness(on, [[LIVE(false), queued(1), msg(2)]]);
   await start($, h);
-  expect(h.appended.map((t) => t.match(/#(\d+)/)?.[1])).toEqual(['2']);
+  expect(h.placed).toEqual(['mail-1', 'mail-2']);
+  expect(h.appended).toEqual([]);
 });
 
 test('waiting mail is left alone in a headless run', async ($, on) => {
@@ -250,7 +332,8 @@ test('an exhausted wake budget means no wake', async ($, on) => {
   expect(h.submitted).toHaveLength(2);
   await h.releaseSubmits();
   await h.clock.advance(1_000);
-  expect(h.appended).toHaveLength(3);
+  expect(h.appended).toHaveLength(2);
+  expect(h.placed).toHaveLength(3);
   expect(h.submitted).toHaveLength(2);
 });
 
@@ -271,15 +354,17 @@ test('fromSelf never wakes or preempts', async ($, on) => {
     [LIVE(true), msg(1, { fromSelf: true }), msg(2, { urgent: true, fromSelf: true })]
   ]);
   await start($, h);
-  expect(h.appended).toHaveLength(2);
+  expect(h.appended).toEqual([]);
+  expect(h.placed).toHaveLength(2);
   expect(h.submitted).toEqual([]);
   expect(h.aborted).toEqual([]);
 });
 
-test('headless sessions append only', async ($, on) => {
+test('idle headless sessions only show receipts', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1), msg(2, { urgent: true })]]);
   await start($, h, false);
-  expect(h.appended).toHaveLength(2);
+  expect(h.appended).toEqual([]);
+  expect(h.placed).toHaveLength(2);
   expect(h.submitted).toEqual([]);
   expect(h.aborted).toEqual([]);
 });
@@ -320,27 +405,16 @@ test('disabled is not respawned', async ($, on) => {
   expect(h.spawns).toHaveLength(1);
 });
 
-test('live turns the prompt check off while nothing is held; a watcher exit restores it', async ($, on) => {
-  const h = harness(on, [[LIVE(), { pause: 1_000 }]], { env: { [PROMPT_CHECK]: 'on' } });
+test('live suppresses duplicate receipts and keeps prompt-time work available until the watcher exits', async ($, on) => {
+  const h = harness(on, [[LIVE(), msg(1), msg(2, { held: true }), { pause: 1_000 }]], {
+    env: { [PROMPT_CHECK]: 'on' }
+  });
   await start($, h);
-  expect(h.env.get(PROMPT_CHECK)).toBe('off'); // live, the stream still open
+  expect(h.env.get(BRIDGE)).toBe('live');
+  expect(h.env.get(PROMPT_CHECK)).toBe('on');
+  expect(h.placed).toEqual(['mail-1']);
   await h.clock.advance(1_000);
-  expect(h.env.get(PROMPT_CHECK)).toBe('on'); // the stream ended: restored
-});
-
-test('the first held message narrows the prompt check to held mail; a watcher exit restores it', async ($, on) => {
-  const h = harness(
-    on,
-    [[LIVE(), msg(1), { pause: 1_000 }, msg(2, { held: true }), { pause: 1_000 }]],
-    {
-      env: { [PROMPT_CHECK]: 'on' }
-    }
-  );
-  await start($, h);
-  expect(h.env.get(PROMPT_CHECK)).toBe('off'); // local mail only: no prompt-time inbox request
-  await h.clock.advance(1_000);
-  expect(h.env.get(PROMPT_CHECK)).toBe('held');
-  await h.clock.advance(1_000);
+  expect(h.env.has(BRIDGE)).toBe(false);
   expect(h.env.get(PROMPT_CHECK)).toBe('on');
 });
 
@@ -368,7 +442,7 @@ test('live then disabled restores the prompt check and never respawns', async ($
     [LIVE(), { pause: 1_000 }, { type: 'status', state: 'disabled', reason: 'HTTP 401' }]
   ]);
   await start($, h);
-  expect(h.env.get(PROMPT_CHECK)).toBe('off');
+  expect(h.env.get(BRIDGE)).toBe('live');
   await h.clock.advance(60_000);
   expect(h.env.has(PROMPT_CHECK)).toBe(false);
   expect(h.spawns).toHaveLength(1);
@@ -465,15 +539,13 @@ test("a subagent's step or tool call leaves late and the in-flight count alone",
 });
 
 test('a hot reload while live restores the original prompt check, not the live value', async ($, on) => {
-  // A reload re-runs session.start while the old watcher has the seam set 'off'. The second
-  // watcher outlives the first, so its restore is the one that sticks.
   const h = harness(on, [[LIVE(), { pause: 1_000 }]], {
     env: { [PROMPT_CHECK]: 'on' },
     respawn: [[LIVE(), { pause: 2_000 }]]
   });
   await start($, h);
-  expect(h.env.get(PROMPT_CHECK)).toBe('off');
-  await start($, h); // the reload: the env already reads 'off'
+  expect(h.env.get(BRIDGE)).toBe('live');
+  await start($, h);
   await h.clock.advance(2_000);
   expect(h.spawns).toHaveLength(2);
   expect(h.env.get(PROMPT_CHECK)).toBe('on');
@@ -482,7 +554,7 @@ test('a hot reload while live restores the original prompt check, not the live v
 test('a hot reload restores an unset prompt check to unset', async ($, on) => {
   const h = harness(on, [[LIVE(), { pause: 1_000 }]], { respawn: [[LIVE(), { pause: 2_000 }]] });
   await start($, h);
-  expect(h.env.get(PROMPT_CHECK)).toBe('off');
+  expect(h.env.get(BRIDGE)).toBe('live');
   await start($, h);
   await h.clock.advance(2_000);
   expect(h.env.has(PROMPT_CHECK)).toBe(false);
@@ -512,7 +584,7 @@ test('mail that lands mid-turn is claimed for this session before it is appended
   await start($, h);
   expect(h.claims).toEqual([['u1', ME]]);
   expect(h.appended).toHaveLength(1);
-  expect(h.appended[0]).toContain(`Claimed for this session (${ME}) until `);
+  expect(h.appended[0]).toContain(`claimed by ${ME}`);
 });
 
 test('after the session id changes, mail is claimed under the new stamp', async ($, on) => {
@@ -524,7 +596,7 @@ test('after the session id changes, mail is claimed under the new stamp', async 
   id = '00000000-0000-0000-0000-0000ffffffff';
   await h.clock.advance(1_000);
   expect(h.claims).toEqual([['u1', 'session:ffffffff']]);
-  expect(h.appended[0]).toContain('Claimed for this session (session:ffffffff) until ');
+  expect(h.appended[0]).toContain('claimed by session:ffffffff');
 });
 
 test('mail another session claimed first is not appended and does not wake', async ($, on) => {
@@ -534,7 +606,7 @@ test('mail another session claimed first is not appended and does not wake', asy
   await start($, h);
   expect(h.claims.map(([id]) => id)).toEqual(['u1', 'u2']);
   expect(h.appended).toHaveLength(1);
-  expect(h.appended[0]).toContain('new mail #2');
+  expect(h.appended[0]).toContain('work #2');
   expect(h.submitted).toHaveLength(1);
 });
 
@@ -549,22 +621,22 @@ test('an idle session that will not wake claims nothing and still shows the mail
   const h = harness(on, [[LIVE(false), msg(1)]]);
   await start($, h);
   expect(h.claims).toEqual([]);
-  expect(h.appended).toHaveLength(1);
-  expect(h.appended[0]).toContain('cortext/claimAgentMessage { id: "u1"');
+  expect(h.appended).toEqual([]);
+  expect(h.placed).toEqual(['mail-1']);
 });
 
-test('a claim that cannot be made delivers the mail as before', async ($, on) => {
+test('a failed claim leaves a receipt without a wake', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1)]], { claim: () => 'unknown' });
   await start($, h);
-  expect(h.appended).toHaveLength(1);
-  expect(h.appended[0]).not.toContain('Claimed for this session');
-  expect(h.submitted).toHaveLength(1);
+  expect(h.appended).toEqual([]);
+  expect(h.placed).toEqual(['mail-1']);
+  expect(h.submitted).toEqual([]);
 });
 
-test('urgent mail and mail from this identity are never claimed', async ($, on) => {
+test('urgent work still requires a claim and mail from this identity never claims', async ($, on) => {
   const h = harness(on, [[LIVE(true), msg(1, { urgent: true }), msg(2, { fromSelf: true })]]);
   await $.turn.start({ text: 'work', turnId: 't1' });
   await start($, h);
-  expect(h.claims).toEqual([]);
-  expect(h.appended).toHaveLength(2);
+  expect(h.claims).toEqual([['u1', ME]]);
+  expect(h.appended).toHaveLength(1);
 });

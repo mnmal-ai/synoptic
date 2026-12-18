@@ -23,11 +23,13 @@ beforeAll(async () => {
       const data = {};
       for (const key of Object.keys(JSON.parse(body || '{}'))) {
         if (key.endsWith('/AgentIdentity')) data[key] = [{ id: 'me-row' }];
+        if (key.endsWith('/claimAgentMessage'))
+          data[key] = { claimedBy: 'session:12345678', claimedAt: new Date().toISOString() };
         if (key.endsWith('/AgentMessage'))
           data[key] = [
             {
               id: 'uuid-7',
-              shortId: '7',
+              shortId: 7,
               subject: 'hello',
               body: 'b',
               _metadata: {
@@ -49,14 +51,22 @@ afterAll(() => new Promise((r) => server.close(r)));
 function runStop(payload, delayMs) {
   const cwd = mkdtempSync(join(tmpdir(), 'synoptic-stop-'));
   mkdirSync(join(cwd, '.git'));
-  const env = { ...process.env, SUBSTRATE_URL: url, SUBSTRATE_AGENT_KEY_ID: 'me@h' };
+  const env = {
+    ...process.env,
+    XDG_STATE_HOME: cwd,
+    SUBSTRATE_URL: url,
+    SUBSTRATE_AGENT_KEY_ID: 'me@h'
+  };
   delete env.SUBSTRATE_AGENT_KEY_PATH;
   const child = spawn('node', [ENTRY], { cwd, env });
   let out = '';
   child.stdout.on('data', (c) => {
     out += c;
   });
-  setTimeout(() => child.stdin.end(JSON.stringify({ cwd, ...payload })), delayMs);
+  setTimeout(
+    () => child.stdin.end(JSON.stringify({ cwd, session_id: '12345678', ...payload })),
+    delayMs
+  );
   return new Promise((resolve) => child.on('close', () => resolve(out)));
 }
 

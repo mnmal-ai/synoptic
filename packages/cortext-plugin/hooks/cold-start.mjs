@@ -2747,8 +2747,7 @@ function importResolutionWarning({ cwd, readFile }) {
 
 //#endregion
 //#region ../synoptic/src/inbox.js
-/** One page of unread mail. A full page renders as "50+": the read does not
-*  page, so exactly this many means there may be more. */
+/** One page of unread mail. A single-page read renders a full page as "50+". */
 const INBOX_LIMIT = 50;
 /** The unread count as shown: a full page is a lower bound. */
 function unreadCount(n) {
@@ -2773,7 +2772,7 @@ async function resolveIdentityId({ substrateUrl, namespace = "cortext", agentKid
 *   kid has no directory row (nothing to render, not an error). Throws on
 *   transport failure — the caller degrades visibly.
 */
-async function loadInbox({ substrateUrl, namespace = "cortext", agentKid, fetchImpl = substrateFetch }) {
+async function loadInbox({ substrateUrl, namespace = "cortext", agentKid, fetchImpl = substrateFetch, allPages = false, headersOnly = false }) {
 	const meId = await resolveIdentityId({
 		substrateUrl,
 		namespace,
@@ -2781,32 +2780,50 @@ async function loadInbox({ substrateUrl, namespace = "cortext", agentKid, fetchI
 		fetchImpl
 	});
 	if (meId === null) return null;
-	return (await substrateQuery(substrateUrl, { [`${namespace}/AgentMessage`]: {
-		params: {
-			where: {
-				recipient: { eq: meId },
-				status: { eq: "unread" },
-				archived: { eq: false }
+	const key = `${namespace}/AgentMessage`;
+	const messages = [];
+	const seen = /* @__PURE__ */ new Set();
+	let cursor;
+	do {
+		let page;
+		const data = await substrateQuery(substrateUrl, { [key]: {
+			params: {
+				where: {
+					recipient: { eq: meId },
+					status: { eq: "unread" },
+					archived: { eq: false }
+				},
+				limit: 50,
+				orderBy: allPages ? [{ shortId: "asc" }] : [{ createdAt: "asc" }],
+				...cursor && { cursor }
 			},
-			limit: 50,
-			orderBy: [{ createdAt: "asc" }]
-		},
-		fields: {
-			id: true,
-			shortId: true,
-			subject: true,
-			body: true,
-			inReplyTo: true,
-			instance: true,
-			tags: true,
-			...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
-			_metadata: true
-		}
-	} }, { fetchImpl }))[`${namespace}/AgentMessage`] ?? [];
+			fields: {
+				id: true,
+				shortId: true,
+				subject: true,
+				...!headersOnly && {
+					body: true,
+					inReplyTo: true,
+					instance: true
+				},
+				tags: true,
+				...Object.fromEntries([...MAIL_FIELDS_RELAY, ...MAIL_FIELDS_CLAIM].map((f) => [f, true])),
+				_metadata: true
+			}
+		} }, {
+			fetchImpl,
+			onPagination: (pages) => page = pages[key]
+		});
+		messages.push(...data[key] ?? []);
+		if (!allPages || !page?.hasMore) break;
+		cursor = page.nextCursor;
+		if (!cursor || seen.has(cursor)) throw new Error("Invalid inbox cursor");
+		seen.add(cursor);
+	} while (cursor);
+	return messages;
 }
 /**
-* The inbox as one count line. Bodies are not rendered: mid-turn push and the
-* Stop check deliver them. Mail another session of this identity has claimed is
+* The inbox as one count line. Mail another session of this identity has claimed is
 * counted apart, as not this session's to act on. Empty → ''.
 */
 function renderInbox(all, { ns = "cortext", instance = null, nowMs = Date.now() } = {}) {
@@ -3154,12 +3171,19 @@ async function runColdStart(opts) {
 	try {
 		const inboxP = (async () => {
 			try {
+				if (opts.onInbox === false) return "";
 				const messages = await loadInbox({
 					substrateUrl,
 					namespace,
 					agentKid,
-					fetchImpl
+					fetchImpl,
+					headersOnly: true,
+					allPages: Boolean(opts.onInbox)
 				});
+				if (opts.onInbox) {
+					opts.onInbox(messages ?? []);
+					return "";
+				}
 				return renderInbox(messages ?? [], {
 					ns: namespace,
 					instance: sessionInstance(sessionId)
@@ -3491,6 +3515,7 @@ process.stdout.write(await renderSessionStart({
 		sessionId: resolveSessionId(stdinRaw),
 		pluginVersion: servedPluginVersion(resolvePluginRoot()),
 		harness: "claude-code",
+		onInbox: false,
 		hostReport: env.SYNOPTIC_HOST_REPORT !== "off",
 		env,
 		authWarning: auth.warning ?? null

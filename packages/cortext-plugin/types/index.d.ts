@@ -67,8 +67,6 @@ declare module 'claude-code' {
     cortext: {
       inboxDelivered: string[];
       inboxCursor: string;
-      /** SYNOPTIC_INBOX_PROMPT_CHECK as the session found it, before any watcher set it; null = unset. */
-      inboxPromptCheckOrig: string | null;
       paneTodos: Shaped<PaneTodo[]>;
       paneTodoScope: 'project' | 'all';
       paneDrafts: Record<string, string>;

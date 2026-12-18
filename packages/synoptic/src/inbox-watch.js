@@ -22,6 +22,7 @@ export async function runWatcher({
   idleMs = 60_000,
   namespace,
   signal,
+  headersOnly = false,
   clientOptions = {}
 }) {
   const ns = namespace ?? env.SUBSTRATE_NAMESPACE ?? 'cortext';
@@ -75,7 +76,7 @@ export async function runWatcher({
         id: true,
         shortId: true,
         subject: true,
-        body: true,
+        ...(!headersOnly && { body: true }),
         inReplyTo: true,
         instance: true,
         tags: true,

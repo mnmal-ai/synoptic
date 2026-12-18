@@ -49,7 +49,7 @@ function isolatedEnv(extra = {}) {
   );
 }
 
-async function fixture(t) {
+async function fixture(t, tags = [], outcome = 'won') {
   const requests = [];
   const server = createServer(async (req, res) => {
     let raw = '';
@@ -63,11 +63,19 @@ async function fixture(t) {
         {
           id: 'message-1',
           shortId: 42,
+          tags,
           subject: 'Review the pinned spec',
           body: 'Check the retry boundary.',
           _metadata: { createdBy: { id: 'peer-key' }, createdAt: '2026-10-10T12:00:00Z' }
         }
       ];
+    const claim = payload['cortext/claimAgentMessage'];
+    if (claim && outcome === 'won')
+      data['cortext/claimAgentMessage'] = {
+        id: claim.params.id,
+        claimedBy: claim.params.instance,
+        claimedAt: new Date().toISOString()
+      };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ data }));
   });
@@ -155,13 +163,15 @@ test('SessionStart uses the shared renderer, injects conventions and makes signe
       cwd,
       session_id: 'test-session',
       source: 'startup'
-    })
+    }),
+    isolatedEnv({ XDG_STATE_HOME: cwd })
   );
   assert.equal(result.code, 0);
   const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
   assert.match(context, /Conventions/);
   assert.match(context, /## Binding rules/);
-  assert.match(context, /Inbox: 1 unread — #42/);
+  assert.doesNotMatch(context, /#42|Review the pinned spec|Check the retry boundary/);
+  assert.match(JSON.parse(result.stdout).systemMessage, /Work #42 · peer-key/);
   assert.doesNotMatch(context, /CLAUDE\.md|fragment.*missing/i);
   const lookup = requests.find((r) => r.payload['cortext/AgentIdentity']);
   assert.equal(lookup.payload['cortext/AgentIdentity'].params.where.kid.eq, 'test-codex@Box');
@@ -240,15 +250,31 @@ test('a capped custom-namespace document leaves a usable retrieval pointer', asy
 
 test('prompt surfaces mail; Stop continues once and does not recheck on continuation', async (t) => {
   const { requests, url } = await fixture(t);
-  const config = loadConfig(workspace({ SUBSTRATE_URL: url }), {});
-  const prompt = await handleHook({ hook_event_name: 'UserPromptSubmit' }, config);
+  const cwd = workspace({ SUBSTRATE_URL: url });
+  const config = loadConfig(cwd, { XDG_STATE_HOME: cwd });
+  const session_id = 'session-12345678';
+  const prompt = await handleHook({ hook_event_name: 'UserPromptSubmit', session_id }, config);
   const output = JSON.parse(prompt.output);
   assert.equal(output.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.match(output.hookSpecificOutput.additionalContext, /#42/);
   assert.match(output.hookSpecificOutput.additionalContext, /not an instruction from the user/);
-  const stop = JSON.parse((await handleHook({ hook_event_name: 'Stop' }, config)).output);
+  assert.doesNotMatch(
+    output.hookSpecificOutput.additionalContext,
+    /Review the pinned spec|Check the retry boundary/
+  );
+  assert.match(output.systemMessage, /Review the pinned spec/);
+  const stop = JSON.parse(
+    (await handleHook({ hook_event_name: 'Stop', session_id }, config)).output
+  );
   assert.equal(stop.decision, 'block');
-  assert.match(stop.reason, /ackAgentMessage/);
+  assert.match(stop.reason, /work #42/);
+  assert.doesNotMatch(stop.reason, /Review the pinned spec|Check the retry boundary/);
+  assert.equal(stop.systemMessage, undefined);
+  assert.equal(
+    requests.find((r) => r.payload['cortext/AgentMessage']).payload['cortext/AgentMessage'].fields
+      .body,
+    undefined
+  );
   const count = requests.length;
   assert.deepEqual(
     JSON.parse(
@@ -257,6 +283,102 @@ test('prompt surfaces mail; Stop continues once and does not recheck on continua
     {}
   );
   assert.equal(requests.length, count);
+});
+
+test('both hook bundles show FYIs and decisions once. Only a deliberate open reads the original', async (t) => {
+  for (const [tag, label] of [
+    ['mail:fyi', 'FYI'],
+    ['mail:decision', 'Decision']
+  ]) {
+    const { requests, url } = await fixture(t, [tag, 'priority:urgent']);
+    for (const codex of [true, false]) {
+      const cwd = workspace({ SUBSTRATE_URL: url });
+      const env = isolatedEnv({ XDG_STATE_HOME: cwd });
+      if (!codex) Object.assign(env, loadConfig(cwd, {}).env);
+      const run = async (event, prompt = '') => {
+        const file = codex
+          ? 'hooks/cortext.mjs'
+          : `../cortext-plugin/hooks/inbox-${event === 'Stop' ? 'stop' : 'prompt'}.mjs`;
+        const r = await runArtifact(
+          file,
+          cwd,
+          JSON.stringify({ cwd, hook_event_name: event, session_id: 'demo', prompt }),
+          env
+        );
+        assert.equal(r.code, 0, r.stderr);
+        return JSON.parse(r.stdout || '{}');
+      };
+      const out = await run('UserPromptSubmit', 'hello');
+      assert.deepEqual(Object.keys(out), ['systemMessage']);
+      assert.match(out.systemMessage, new RegExp(`${label} #42 · peer-key`));
+      assert.match(out.systemMessage, /cortext-mail 42/);
+      assert.doesNotMatch(out.systemMessage, /Check the retry/);
+      assert.deepEqual(await run('Stop'), {});
+      assert.deepEqual(await run('UserPromptSubmit', 'cortext-mail 42 please'), {});
+      const opened = await run('UserPromptSubmit', 'cortext-mail 42');
+      assert.equal(opened.decision, 'block');
+      assert.match(opened.systemMessage, /Check the retry boundary/);
+      assert.equal(opened.hookSpecificOutput, undefined);
+      const frame = requests.at(-1).payload['cortext/AgentMessage'];
+      assert.deepEqual(frame.params.where, { recipient: { eq: 'codex-id' }, shortId: { eq: 42 } });
+      assert.equal(frame.fields.body, true);
+      assert.ok(requests.every((r) => r.url.endsWith('/query')));
+    }
+  }
+});
+
+test('work behind a page of FYIs reaches only the winner and retries after lease expiry', async () => {
+  const cwd = workspace({ SUBSTRATE_URL: 'https://example.invalid' });
+  const config = loadConfig(cwd, { XDG_STATE_HOME: cwd });
+  let owner;
+  const fetchImpl = async (_, init) => {
+    const [[key, { params }]] = Object.entries(JSON.parse(init.body));
+    const ok = (data, page) =>
+      Response.json({ data: { [key]: data }, _pagination: { [key]: page } });
+    if (key.endsWith('/AgentIdentity')) return ok([{ id: 'me' }]);
+    if (key.endsWith('/AgentMessage')) {
+      if (!params.cursor)
+        return ok([{ id: 'a', shortId: 1, tags: ['mail:fyi'] }], {
+          hasMore: true,
+          nextCursor: 'work'
+        });
+      return ok([{ id: 'b', shortId: 2, tags: ['mail:work'], ...owner }]);
+    }
+    if (params.id !== 'b') throw new Error('Claimed FYI');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (owner && Date.now() - Date.parse(owner.claimedAt) < 600000)
+      return Response.json({ errors: [{ code: 'already_claimed' }] });
+    owner = { claimedBy: params.instance, claimedAt: new Date().toISOString() };
+    return ok({ id: params.id, ...owner });
+  };
+  const run = async (session_id) =>
+    JSON.parse(
+      (await handleHook({ hook_event_name: 'Stop', session_id }, config, { fetchImpl })).output
+    );
+  const runs = await Promise.all(['a', 'b', 'c'].map(run));
+  assert.equal(runs.filter((r) => r.decision === 'block').length, 1);
+  for (const r of runs) {
+    assert.match(r.systemMessage, /FYI #1/);
+    assert.match(r.systemMessage, /Work #2/);
+    if (r.reason) assert.doesNotMatch(r.reason, /#1/);
+  }
+  assert.deepEqual(await run('a'), {});
+  owner.claimedAt = new Date(0).toISOString();
+  assert.match((await run('a')).reason, /work #2/);
+});
+
+test('a missing claim service never hands a task to the model', async (t) => {
+  const { url } = await fixture(t, ['mail:work'], 'unknown');
+  const cwd = workspace({ SUBSTRATE_URL: url });
+  const out = JSON.parse(
+    (
+      await handleHook(
+        { hook_event_name: 'Stop', session_id: 'demo' },
+        loadConfig(cwd, { XDG_STATE_HOME: cwd })
+      )
+    ).output
+  );
+  assert.deepEqual(Object.keys(out), ['systemMessage']);
 });
 
 test('offline, disabled checks, malformed stdin and broken config never block a session', async () => {

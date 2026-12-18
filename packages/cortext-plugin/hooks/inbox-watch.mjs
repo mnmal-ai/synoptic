@@ -5843,7 +5843,7 @@ async function resolveIdentityId({ substrateUrl, namespace = "cortext", agentKid
 //#endregion
 //#region ../synoptic/src/inbox-watch.js
 const OVERLOAD = "subscription_overloaded";
-async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, namespace, signal, clientOptions = {} }) {
+async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, namespace, signal, headersOnly = false, clientOptions = {} }) {
 	const ns = namespace ?? env.SUBSTRATE_NAMESPACE ?? "cortext";
 	const knobs = readInboxKnobs(env);
 	const disabled = (reason) => emit({
@@ -5891,7 +5891,7 @@ async function runWatcher({ env, fetchImpl, since, emit, sleep, idleMs = 6e4, na
 			id: true,
 			shortId: true,
 			subject: true,
-			body: true,
+			...!headersOnly && { body: true },
 			inReplyTo: true,
 			instance: true,
 			tags: true,
@@ -6183,6 +6183,7 @@ if (auth.warning !== null) process.stderr.write(auth.warning);
 await runWatcher({
 	env,
 	since,
+	headersOnly: true,
 	fetchImpl: makeSignedFetch(auth.getAuthHeader),
 	emit: (e) => process.stdout.write(`${JSON.stringify(e)}\n`),
 	sleep: (ms) => new Promise((r) => setTimeout(r, ms))

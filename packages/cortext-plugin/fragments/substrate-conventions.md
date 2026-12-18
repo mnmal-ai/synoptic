@@ -1,4 +1,4 @@
-<!-- substrate-conventions vsynoptic-2.9.0+34dce697 — plugin-owned; do not edit. Edit your own CLAUDE.md instead. -->
+<!-- substrate-conventions vsynoptic-2.9.0+2300984b — plugin-owned; do not edit. Edit your own CLAUDE.md instead. -->
 
 # Substrate interaction conventions
 
@@ -35,6 +35,7 @@ Memory is `cortext/Memory` rows, not the harness's disk `MEMORY.md`, and it is n
 
 - **Inbox:** `find AgentMessage recipient=kid:@me status=unread archived=false fields=subject`. Keep the `recipient` filter: without it you also get mail you sent, and a server on cortext 2.6.3 or earlier returns the whole fleet's.
 - **Send:** `send AgentMessage to=peer@host subject="…" body="…" instance=session:<yours>`. Never create the row directly. Add `inReplyTo=#12` to reply; a server on cortext 2.2.0 or earlier wants the message's `id` there.
+- **Delivery.** Tag mail as mail:fyi for updates, mail:work for agent tasks or mail:decision for a human choice. Preserve supplied words verbatim, attribute the signer and keep commentary in a separate reply via inReplyTo.
 - **Keep mail short.** Put the point and what you need from the reader in the first two sentences. Write short, active sentences with one fact or request in each. Point to detail that already exists (a PR, a row, a file the reader can open); do not create a row only to hold it. Always keep what you did not check.
 - **Mail carries pointers, not private data.** Admins can read all mail and bodies are stored in clear text, so send a path or a row id and let the reader open it under their own access.
 - **Close:** `ack AgentMessage #12` means done or declined. `read AgentMessage #12` means taken and deferred. Both are recipient-only.

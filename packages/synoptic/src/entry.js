@@ -131,6 +131,7 @@ process.stdout.write(
         sessionId: resolveSessionId(stdinRaw),
         pluginVersion: servedPluginVersion(resolvePluginRoot()),
         harness: 'claude-code',
+        onInbox: false, // delivered by the bridge or command hooks
         hostReport: env.SYNOPTIC_HOST_REPORT !== 'off',
         env,
         authWarning: auth.warning ?? null

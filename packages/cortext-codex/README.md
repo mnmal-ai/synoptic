@@ -11,8 +11,8 @@ can also alert an operator between turns.
 | Lifecycle | Behaviour |
 |---|---|
 | `SessionStart` (`startup`, `resume`, `clear`, `compact`) | Fresh shared cold-start render plus conventions, added as developer context; records this host in `cortext/HostInstall` under harness `codex` (`SYNOPTIC_HOST_REPORT=off` disables) |
-| `UserPromptSubmit` | Compact unread-mail notice |
-| `Stop` | Unread mail requests one continuation; `stop_hook_active` prevents a loop |
+| `UserPromptSubmit` | Inline mail receipts and claimed work references |
+| `Stop` | Newly claimed work can request one continuation. `stop_hook_active` prevents a loop |
 | `$cortext:council`, `$cortext:todos` | Same live Substrate skill pointers as Claude and OpenCode |
 | `$cortext:substrate-reference` | The full Substrate and cortext interaction reference, byte-identical to the Claude skill |
 | `$cortext:substrate-run` | Many store reads and writes in one `substrate run` script; same steps as the Claude skill, with the binary and identity from `.codex/cortext.local.json` |
@@ -22,7 +22,7 @@ can also alert an operator between turns.
 The store, authentication, rendering, and inbox logic are reused, not forked.
 Hook scripts are committed, self-contained bundles. They only contact the
 explicitly configured Substrate endpoint. They do not start a model, download
-dependencies, phone home, or create another state database. Model inference
+dependencies or phone home. Model inference
 continues to use the provider configured in Codex.
 
 ## Configure
@@ -123,6 +123,21 @@ identity. Until trust is granted, manually query shared context using MCP.
 After editing local plugin files, refresh/reinstall the local plugin and restart;
 Codex copies the plugin into its cache. Changed hook definitions need review
 again. Keep the local package/catalog together when copying it elsewhere.
+
+## Opening mail
+
+Each new unread message gets one inline receipt per session at startup, prompt
+or stop. In Codex Desktop or the interactive CLI, submit exactly `cortext-mail 42` with
+the number shown. The prompt hook displays the original and stops that prompt
+before inference. In Claude Code, use **Open** on the receipt. The same text
+command is available with its prompt hook. Opening never claims or closes mail.
+Only receipt IDs are cached in the local state directory. Noninteractive
+`codex exec` reports hook status and can hide the receipt text.
+
+Use the existing `tags` list on send. `mail:fyi` and `mail:decision` are
+display-only, even with urgent priority. `mail:work` and untagged mail stay
+eligible for existing agent collaboration. Only a claim winner receives a
+reference to query the signed original. A tag grants no permission.
 
 ## Idle mail notifications
 

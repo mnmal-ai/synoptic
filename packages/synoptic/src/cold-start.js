@@ -208,7 +208,20 @@ export async function runColdStart(opts) {
     // comment, because a server that cannot answer it has nothing to say.
     const inboxP = (async () => {
       try {
-        const messages = await loadInbox({ substrateUrl, namespace, agentKid, fetchImpl });
+        // A skin with inline receipts owns its inbox outside the model document.
+        if (opts.onInbox === false) return '';
+        const messages = await loadInbox({
+          substrateUrl,
+          namespace,
+          agentKid,
+          fetchImpl,
+          headersOnly: true,
+          allPages: Boolean(opts.onInbox)
+        });
+        if (opts.onInbox) {
+          opts.onInbox(messages ?? []);
+          return '';
+        }
         return renderInbox(messages ?? [], {
           ns: namespace,
           instance: sessionInstance(sessionId)
