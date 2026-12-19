@@ -8,6 +8,8 @@ import { buildClaudeForTest } from './_helpers.js';
 
 const AGENT = 'agent-a@host-a.example';
 const BOARD = 'board-reader@board.example.net';
+/** A key as docs/board.md has the operator register it. BOARD may also mutate, to prove there is nothing to mutate. */
+const READ_ONLY = 'board-read-only@board.example.net';
 const NOW = new Date('2026-12-18T12:00:00.000Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 
@@ -29,7 +31,8 @@ afterEach(async () => {
 async function setup(boardProjects: string[] | null = ['alpha', 'beta']) {
   const grants: Record<string, { namespaces: string; capabilities: string }> = {
     [AGENT]: { namespaces: 'cortext', capabilities: 'read,mutate' },
-    [BOARD]: { namespaces: 'cortext-board', capabilities: 'read,mutate' }
+    [BOARD]: { namespaces: 'cortext-board', capabilities: 'read,mutate' },
+    [READ_ONLY]: { namespaces: 'cortext-board', capabilities: 'read' }
   };
   const privateKeys = new Map<string, KeyObject>();
   const system = new MemoryDataset({ namespace: '_system' });
@@ -147,6 +150,26 @@ describe('board namespace boundary', () => {
     const { query } = await setup();
     const res = await query({ 'cortext/Todo': { params: {}, fields: { id: true } } }, BOARD);
     expect(res.errors?.[0]?.code).toBe('unauthorized_namespace');
+  });
+
+  it('lets a key row with only cortext-board and read do that alone', async () => {
+    const { query, mutate, cortext } = await setup();
+    await cortext.write('Todo', [todo(1)]);
+    const fields = { id: true };
+    const res = await query({ 'cortext-board/Todo': { params: {}, fields } }, READ_ONLY);
+    expect(res.errors).toBeUndefined();
+    expect(res.data?.['cortext-board/Todo']).toEqual([{ id: 't1' }]);
+    for (const type of ['Todo', 'Memory', 'Decision', 'SessionLog', 'AgentMessage']) {
+      const refused = await query({ [`cortext/${type}`]: { params: {}, fields } }, READ_ONLY);
+      expect(refused.errors?.[0]?.code).toBe('unauthorized_namespace');
+    }
+    const write = await mutate(
+      { 'cortext/updateTodo': { params: { id: 't1', title: 'x' }, fields } },
+      READ_ONLY
+    );
+    // Refused before dispatch, for the missing capability.
+    expect(write).toMatchObject({ code: 'forbidden', required: 'mutate' });
+    expect((await cortext.read('Todo', {})).rows.map((r) => r.title)).toEqual(['Todo 1']);
   });
 
   it('refuses a read without a key, although cortext reads are open', async () => {
