@@ -45,4 +45,9 @@ export interface CortextPluginConfig {
    * namespace is registered for cross-server mail. Undefined = no relay surface.
    */
   mailDomain?: string | undefined;
+  /**
+   * Projects whose Todos the read-only `cortext-board` namespace shows. Undefined = no board
+   * namespace.
+   */
+  boardProjects?: string[] | undefined;
 }

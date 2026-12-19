@@ -71,6 +71,30 @@ describe('bootstrap — relay namespace name', () => {
   });
 });
 
+describe('bootstrap — boardProjects', () => {
+  it('installs no board namespace by default', () => {
+    expect(bootstrap({}).namespaces.map((n) => n.namespace)).not.toContain('cortext-board');
+  });
+
+  it('installs the board namespace when projects are listed', () => {
+    const plugin = bootstrap({ boardProjects: ['alpha'] });
+    expect(plugin.namespaces.map((n) => n.namespace)).toContain('cortext-board');
+  });
+
+  it.each([[[]], [['']], ['alpha'], [true]])('rejects boardProjects %j', (boardProjects) => {
+    expect(() => bootstrap({ boardProjects })).toThrow(BootstrapConfigError);
+  });
+
+  it.each(['namespace', 'architectureNamespace'])(
+    'rejects %s cortext-board when boardProjects is set',
+    (key) => {
+      expect(() => bootstrap({ boardProjects: ['alpha'], [key]: 'cortext-board' })).toThrow(
+        BootstrapConfigError
+      );
+    }
+  );
+});
+
 describe('bootstrap — config validation', () => {
   it('rejects empty namespace', () => {
     expect(() => bootstrap({ namespace: '' })).toThrow(BootstrapConfigError);
