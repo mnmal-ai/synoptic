@@ -24,6 +24,7 @@
 
 import type { CoordinatorPlugin, ScheduledTaskContext } from '@mnmal-ai/substrate/sdk';
 import { buildAuthPolicies, DEFAULT_AUTH } from './auth-policy.js';
+import { buildBoardNamespace } from './board.js';
 import { registerCompactRoute, runCompact } from './compact.js';
 import type { CortextPluginConfig } from './config.js';
 import { CORTEXT_COORDINATOR_NAME, SUBSTRATE_CONTRACT_RANGE } from './kernel/index.js';
@@ -118,7 +119,8 @@ export function createCortextPlugin(
       buildClaudeNamespace(cfg.namespace, { relay: relaying }),
       buildArchitectureNamespace(cfg.architectureNamespace),
       // Only a server with a mail domain exposes the relay surface.
-      ...(relaying ? [buildRelayNamespace(relay)] : [])
+      ...(relaying ? [buildRelayNamespace(relay)] : []),
+      ...(cfg.boardProjects !== undefined ? [buildBoardNamespace(relay, cfg.boardProjects)] : [])
     ],
     // A new message may be mail for a peer server: send it now rather than at the next schedule.
     // Never awaited by the mutate, so a failed drain is only reported.

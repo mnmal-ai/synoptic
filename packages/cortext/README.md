@@ -71,3 +71,4 @@ side-channel around `reads: "identity"`.
 
 - Type definitions: `src/namespace.ts`
 - Mail between servers, for operators: [docs/cross-server-mail.md](docs/cross-server-mail.md)
+- A read-only view of Todos for a board, for operators: [docs/board.md](docs/board.md)

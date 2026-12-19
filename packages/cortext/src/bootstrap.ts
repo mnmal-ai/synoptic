@@ -14,6 +14,7 @@
 import { defineBootstrap } from '@mnmal-ai/substrate/sdk';
 import { z } from 'zod';
 import { DEFAULT_AUTH, isMonotonicAuth } from './auth-policy.js';
+import { BOARD_NAMESPACE } from './board.js';
 import { createCortextPlugin } from './index.js';
 import { ARCHITECTURE_NAMESPACE, CORTEXT_NAMESPACE } from './kernel/index.js';
 import { RELAY_NAMESPACE } from './relay/namespace.js';
@@ -65,6 +66,8 @@ export const CortextBootstrapConfigSchema = z
     autoCompactIntervalMs: z.number().positive().optional(),
     /** Mail domain of this server. Omitted = no relay namespace (no cross-server mail). */
     mailDomain: MailDomainSchema.optional(),
+    /** Projects whose Todos `cortext-board` shows. Omitted = no board namespace. */
+    boardProjects: z.array(z.string().min(1, 'must not be empty')).min(1).optional(),
     // zod v4 .default() short-circuits parsing, so the fallback must be the
     // fully-resolved posture object — not {} relying on inner defaults.
     auth: AuthPostureSchema.default({ ...DEFAULT_AUTH })
@@ -81,6 +84,15 @@ export const CortextBootstrapConfigSchema = z
     {
       message: `with mailDomain set, no namespace may be named '${RELAY_NAMESPACE}': the relay namespace owns that name`,
       path: ['mailDomain']
+    }
+  )
+  .refine(
+    (cfg) =>
+      cfg.boardProjects === undefined ||
+      (cfg.namespace !== BOARD_NAMESPACE && cfg.architectureNamespace !== BOARD_NAMESPACE),
+    {
+      message: `with boardProjects set, no namespace may be named '${BOARD_NAMESPACE}': the board namespace owns that name`,
+      path: ['boardProjects']
     }
   )
   .refine((cfg) => isMonotonicAuth(cfg.auth), {
@@ -101,7 +113,8 @@ export const bootstrap = defineBootstrap.coordinator<CortextBootstrapConfig>({
       compactRetention: config.compactRetention,
       autoCompactIntervalMs: config.autoCompactIntervalMs,
       auth: config.auth,
-      mailDomain: config.mailDomain
+      mailDomain: config.mailDomain,
+      boardProjects: config.boardProjects
     })
 });
 
