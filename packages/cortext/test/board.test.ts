@@ -8,7 +8,7 @@ import { buildClaudeForTest } from './_helpers.js';
 
 const AGENT = 'agent-a@host-a.example';
 const BOARD = 'board-reader@board.example.net';
-/** A key as docs/board.md has the operator register it. BOARD may also mutate, to prove there is nothing to mutate. */
+/** A key that may only read the board. BOARD may also change Todos through the board's actions. */
 const READ_ONLY = 'board-read-only@board.example.net';
 const NOW = new Date('2026-12-18T12:00:00.000Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
@@ -179,7 +179,7 @@ describe('board namespace boundary', () => {
     expect(res.errors?.[0]?.code).toBe('policy_denied');
   });
 
-  it.each(['createTodo', 'updateTodo', 'deleteTodo'])('has no %s mutation', async (name) => {
+  it.each(['updateTodo', 'deleteTodo'])('has no %s mutation', async (name) => {
     const { mutate, cortext } = await setup();
     await cortext.write('Todo', [todo(1)]);
     const res = await mutate(
@@ -358,5 +358,242 @@ describe('board Todo filters and pages', () => {
       cursor = page.nextCursor;
     }
     expect(seen).toEqual([5, 4, 3, 2, 1]);
+  });
+});
+
+describe('board actions', () => {
+  const REMOTE = 'agent-r@peer.example.net';
+  const LINE = '2026-12-18T12:00Z Sam via the board:';
+  const ROW = { number: true, status: true, priority: true, owner: true, session: true };
+
+  async function withTodos(...rows: Record<string, unknown>[]) {
+    const env = await setup(['alpha', 'beta']);
+    await env.cortext.write('AgentIdentity', [
+      { id: 'i1', kid: AGENT, host: 'host-a.example', active: true },
+      { id: 'i2', kid: REMOTE, domain: 'peer.example.net', host: null, active: true }
+    ]);
+    if (rows.length > 0) await env.cortext.write('Todo', rows);
+    // As a create does, so an action finds each Todo by its number.
+    for (const r of rows)
+      await env.cortext.bindShortId('Todo', r.shortId as number, r.id as string);
+    /** One board action as the board's key, or as `kid`. */
+    const action = (name: string, params: Record<string, unknown>, kid = BOARD) =>
+      env.mutate(
+        { [`cortext-board/${name}`]: { params: { by: 'Sam', ...params }, fields: ROW } },
+        kid
+      );
+    const stored = async (id = 't1') =>
+      (await env.cortext.read('Todo', { id })).rows[0] as Record<string, unknown>;
+    return { ...env, action, stored };
+  }
+  const answer = (env: Envelope, name: string) =>
+    env.data?.[`cortext-board/${name}`] as unknown as Out | undefined;
+  const claimed = {
+    claimedBy: 'session:ab12cd34',
+    claimedAt: NOW,
+    tags: ['x', 'session:ab12cd34']
+  };
+
+  it('createTodo makes an open Todo in a board project, signed by the board key', async () => {
+    const { action, cortext } = await withTodos();
+    const env = await action('createTodo', {
+      project: 'beta',
+      title: 'New',
+      area: 'ui',
+      priority: 'high',
+      notes: 'From a message.'
+    });
+    expect(env.errors).toBeUndefined();
+    expect(answer(env, 'createTodo')).toMatchObject({
+      status: 'open',
+      priority: 'high',
+      owner: null
+    });
+    const [row] = (await cortext.read('Todo', {})).rows;
+    expect(row).toMatchObject({ title: 'New', area: 'ui', project: 'beta', status: 'open' });
+    expect(row?.notes).toBe(`From a message.\n${LINE} created`);
+    expect(row?._metadata?.createdBy).toEqual({ kind: 'agent', id: BOARD });
+    expect(answer(env, 'createTodo')?.number).toBe(row?.shortId);
+  });
+
+  it('refuses a project that is not on the board, and writes nothing', async () => {
+    const { action, cortext } = await withTodos(todo(1, { project: 'other' }));
+    const create = await action('createTodo', {
+      project: 'other',
+      title: 'x',
+      area: 'a',
+      priority: 'low'
+    });
+    expect(create.errors?.[0]?.code).toBe('not_on_board');
+    const change = await action('changeTodo', { project: 'other', number: 1, priority: 'low' });
+    expect(change.errors?.[0]?.code).toBe('not_on_board');
+    expect((await cortext.read('Todo', {})).rows).toHaveLength(1);
+  });
+
+  it('refuses wrong_project when the Todo is in another project', async () => {
+    const { action, stored } = await withTodos(todo(1, { project: 'alpha' }));
+    const env = await action('changeTodo', { project: 'beta', number: 1, priority: 'low' });
+    expect(env.errors?.[0]?.code).toBe('wrong_project');
+    expect((await stored()).priority).toBe('medium');
+  });
+
+  it('refuses a number with no Todo', async () => {
+    const { action } = await withTodos();
+    const env = await action('changeTodo', { project: 'alpha', number: 99, priority: 'low' });
+    expect(env.errors?.[0]?.code).toBe('not_found');
+  });
+
+  it('refuses an action without by', async () => {
+    const { mutate } = await withTodos(todo(1));
+    const env = await mutate(
+      {
+        'cortext-board/changeTodo': {
+          params: { project: 'alpha', number: 1, priority: 'low' },
+          fields: ROW
+        }
+      },
+      BOARD
+    );
+    expect(env.errors?.[0]?.code).toBe('missing_by');
+  });
+
+  it('refuses a key that may only read', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const env = await action(
+      'changeTodo',
+      { project: 'alpha', number: 1, priority: 'low' },
+      READ_ONLY
+    );
+    expect(env).toMatchObject({ code: 'forbidden', required: 'mutate' });
+    expect((await stored()).priority).toBe('medium');
+  });
+
+  it('changeTodo changes priority, status and area, and notes the change', async () => {
+    const { action, stored } = await withTodos(todo(1, { notes: 'Earlier.' }));
+    const env = await action('changeTodo', {
+      project: 'alpha',
+      number: 1,
+      priority: 'high',
+      status: 'blocked',
+      area: 'api'
+    });
+    expect(env.errors).toBeUndefined();
+    expect(answer(env, 'changeTodo')).toMatchObject({ status: 'blocked', priority: 'high' });
+    const row = await stored();
+    expect(row).toMatchObject({ status: 'blocked', priority: 'high', area: 'api' });
+    expect(row.notes).toBe(
+      `Earlier.\n${LINE} priority medium to high; status open to blocked; area area to api`
+    );
+  });
+
+  it('changeTodo refuses a status the board does not move to, and an empty change', async () => {
+    const { action } = await withTodos(todo(1));
+    const closed = await action('changeTodo', { project: 'alpha', number: 1, status: 'closed' });
+    expect(closed.errors?.[0]?.code).toBe('invalid_value');
+    const empty = await action('changeTodo', { project: 'alpha', number: 1 });
+    expect(empty.errors?.[0]?.code).toBe('nothing_to_change');
+  });
+
+  it('changeTodo back to open reopens a closed Todo and ends a claim', async () => {
+    const { action, stored } = await withTodos(
+      todo(1, { status: 'closed', resolution: 'completed', archived: true }),
+      todo(2, { status: 'in_progress', ...claimed })
+    );
+    await action('changeTodo', { project: 'alpha', number: 1, status: 'open' });
+    expect(await stored()).toMatchObject({ status: 'open', archived: false });
+    expect((await stored()).resolution ?? null).toBeNull();
+    await action('changeTodo', { project: 'alpha', number: 2, status: 'open' });
+    const two = await stored('t2');
+    expect(two.claimedBy ?? null).toBeNull();
+    expect(two.tags).toEqual(['x']);
+  });
+
+  it('a change of priority keeps a claim', async () => {
+    const { action, stored } = await withTodos(todo(1, { status: 'in_progress', ...claimed }));
+    const env = await action('changeTodo', { project: 'alpha', number: 1, priority: 'low' });
+    expect(answer(env, 'changeTodo')?.session).toBe('ab12cd34');
+    expect((await stored()).claimedBy).toBe('session:ab12cd34');
+  });
+
+  it('deferTodo puts a Todo off and ends a claim', async () => {
+    const { action, stored } = await withTodos(todo(1, { status: 'in_progress', ...claimed }));
+    const env = await action('deferTodo', { project: 'alpha', number: 1, revisitWhen: 'in March' });
+    expect(env.errors).toBeUndefined();
+    const row = await stored();
+    expect(row).toMatchObject({ status: 'deferred', revisitWhen: 'in March' });
+    expect(row.claimedBy ?? null).toBeNull();
+    expect(row.notes).toBe(`${LINE} deferred until in March`);
+  });
+
+  it('closeTodo closes with a resolution and a reason, and ends a claim', async () => {
+    const { action, stored } = await withTodos(todo(1, { status: 'in_progress', ...claimed }));
+    const env = await action('closeTodo', {
+      project: 'alpha',
+      number: 1,
+      resolution: 'wont_do',
+      reason: 'Not needed.'
+    });
+    expect(env.errors).toBeUndefined();
+    const row = await stored();
+    expect(row).toMatchObject({ status: 'closed', resolution: 'wont_do', archived: true });
+    expect(row.claimedBy ?? null).toBeNull();
+    expect(row.notes).toBe(`${LINE} closed as wont_do: Not needed.`);
+  });
+
+  it('closeTodo refuses an unknown resolution', async () => {
+    const { action } = await withTodos(todo(1));
+    const env = await action('closeTodo', { project: 'alpha', number: 1, resolution: 'later' });
+    expect(env.errors?.[0]?.code).toBe('invalid_value');
+  });
+
+  it('giveTodo sets the owner by kid, and a new owner ends a claim', async () => {
+    const { action, stored } = await withTodos(todo(1, { status: 'in_progress', ...claimed }));
+    const env = await action('giveTodo', { project: 'alpha', number: 1, to: AGENT });
+    expect(env.errors).toBeUndefined();
+    expect(answer(env, 'giveTodo')).toMatchObject({ owner: AGENT, session: null });
+    const row = await stored();
+    expect(row.owner).toBe('i1');
+    expect(row.notes).toBe(`${LINE} given to ${AGENT}`);
+    const cleared = await action('giveTodo', { project: 'alpha', number: 1, to: null });
+    expect(answer(cleared, 'giveTodo')?.owner).toBeNull();
+  });
+
+  it('giveTodo refuses an unknown kid and an identity on another server', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const unknown = await action('giveTodo', { project: 'alpha', number: 1, to: 'nobody@x' });
+    expect(unknown.errors?.[0]?.code).toBe('unknown_agent');
+    const remote = await action('giveTodo', { project: 'alpha', number: 1, to: REMOTE });
+    expect(remote.errors?.[0]?.code).toBe('remote_owner');
+    expect((await stored()).owner ?? null).toBeNull();
+  });
+
+  it('putBackTodo frees the claim, reopens and clears the owner', async () => {
+    const { action, stored } = await withTodos(
+      todo(1, { status: 'in_progress', owner: 'i1', ...claimed })
+    );
+    const env = await action('putBackTodo', { project: 'alpha', number: 1 });
+    expect(env.errors).toBeUndefined();
+    expect(answer(env, 'putBackTodo')).toMatchObject({
+      status: 'open',
+      owner: null,
+      session: null
+    });
+    const row = await stored();
+    expect(row.claimedBy ?? null).toBeNull();
+    expect(row.owner ?? null).toBeNull();
+    expect(row.notes).toBe(`${LINE} put back`);
+  });
+
+  it('shows a fresh claim as the session, and an old session tag once it lapses', async () => {
+    const { board, cortext } = await withTodos(
+      todo(1, { ...claimed, tags: ['session:11111111'] }),
+      todo(2, { ...claimed, claimedAt: daysAgo(2), tags: ['session:22222222'] })
+    );
+    void cortext;
+    const res = await board({}, { number: true, session: true });
+    const byNumber = Object.fromEntries(
+      (res.data?.['cortext-board/Todo'] ?? []).map((r) => [r.number, r.session])
+    );
+    expect(byNumber).toEqual({ 1: 'ab12cd34', 2: '22222222' });
   });
 });

@@ -1792,6 +1792,26 @@
         "required": false,
         "type": "string"
       },
+      "claimedAt": {
+        "kind": "scalar",
+        "nullable": true,
+        "hasDefault": false,
+        "readonly": false,
+        "serverSet": true,
+        "indexed": false,
+        "required": false,
+        "type": "date"
+      },
+      "claimedBy": {
+        "kind": "scalar",
+        "nullable": true,
+        "hasDefault": false,
+        "readonly": false,
+        "serverSet": false,
+        "indexed": false,
+        "required": false,
+        "type": "string"
+      },
       "implementsDecision": {
         "kind": "crossRef",
         "nullable": true,
@@ -2006,7 +2026,7 @@
         ".:registerOnboardRoute",
         ".:runCompact"
       ],
-      "dtsDigest": "c02fccec"
+      "dtsDigest": "1e6a96f1"
     }
   },
   "surfaceFormat": 2

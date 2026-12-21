@@ -43,6 +43,7 @@ import {
   todoOwnerLocal,
   todoResolutionGuard
 } from './participants.js';
+import { installTodoClaim } from './todo-claim.js';
 
 /**
  * Decision lifecycle states this vocabulary DOCUMENTS. ADVISORY, not enforced,
@@ -501,7 +502,11 @@ export function buildClaudeNamespace(
           nullable: true,
           onDelete: 'set_null'
         }),
-        project: field.string({ nullable: true, indexed: true })
+        project: field.string({ nullable: true, indexed: true }),
+        // The instance (a session or process) holding the Todo, and since when. Set by claimTodo,
+        // which lets one concurrent claim win; see todo-claim.ts.
+        claimedBy: field.string({ nullable: true }),
+        claimedAt: field.date({ nullable: true, serverSet: 'both' })
       },
       // `title` is the handle, as `synopsis` is on the other types: a short Todo
       // embeds its title alone, and notes + body follow once they pass 1200 chars.
@@ -512,8 +517,11 @@ export function buildClaudeNamespace(
         source: (r) => lexicalText(r.title, r.notes, r.body)
       },
       // `act` sketches: `close Todo #12 resolution=wont_do`, `defer Todo #12
-      // revisitWhen="…"`, `block Todo #12 blockedBy="#9"`. Closing archives.
+      // revisitWhen="…"`, `block Todo #12 blockedBy="#9"`, `claim Todo #12
+      // instance=session:1a2b3c4d` and `release Todo #12 instance=…`. Closing archives.
       actions: {
+        claim: { mutation: 'claimTodo', past: 'claimed' },
+        release: { mutation: 'releaseTodo', past: 'released' },
         close: {
           past: 'closed',
           params: {
@@ -1128,6 +1136,7 @@ export function buildClaudeNamespace(
         definition.types!.AgentMessage!.actions,
         opts.relay === true
       );
+      installTodoClaim(ctx);
       // AgentIdentity keeps its autoCRUD surface, but a create may not claim
       // another machine, an edit is the row's own kid's or an operator's, and
       // a delete is an operator's. Wrapped
