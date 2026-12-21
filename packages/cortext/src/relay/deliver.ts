@@ -143,7 +143,7 @@ const locked = <T>(ds: Dataset, key: string, fn: () => Promise<T>): Promise<T> =
  * coordinator dataset, which opens a transaction of its own. A store that cannot share a
  * transaction across namespaces (memory) gets one on the coordinator dataset.
  */
-function onTransaction<T>(
+export function onTransaction<T>(
   rt: RelayRuntime,
   base: Dataset,
   fn: (ds: Dataset, edges: EdgesStore) => Promise<T>
@@ -165,7 +165,7 @@ function onTransaction<T>(
  * once the transaction commits, so subscriptions and coordinator hooks hear of it as of a commit
  * through `mutate`.
  */
-async function coordinatorWrite(
+export async function coordinatorWrite(
   rt: RelayRuntime,
   scope: CoordinatorScope,
   actor: ActorIdentity,
@@ -173,7 +173,7 @@ async function coordinatorWrite(
   verb: 'create',
   params: Record<string, unknown>
 ): Promise<Row>;
-async function coordinatorWrite(
+export async function coordinatorWrite(
   rt: RelayRuntime,
   scope: CoordinatorScope,
   actor: ActorIdentity,
@@ -181,7 +181,7 @@ async function coordinatorWrite(
   verb: 'update',
   params: Record<string, unknown>
 ): Promise<Row | null>;
-async function coordinatorWrite(
+export async function coordinatorWrite(
   rt: RelayRuntime,
   scope: CoordinatorScope,
   actor: ActorIdentity,

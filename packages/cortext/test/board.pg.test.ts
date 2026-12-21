@@ -25,6 +25,7 @@ const NOW = new Date('2026-12-18T12:00:00.000Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 const AGENT = 'agent-a@host-a.example';
 const BOARD = { id: 'board-reader@board.example.net', grants: { 'cortext-board': ['read'] } };
+const WRITER = 'board-writer@board.example.net';
 
 async function openStore(url: string): Promise<ReturnType<typeof postgres>> {
   await recreatePgTestSchema(url, pgTestSchemaName(PACKAGE));
@@ -179,5 +180,61 @@ describe.skipIf(store === undefined)('the board on Postgres', () => {
     expect(shortId).toBeGreaterThan(0);
     const res = await read({ where: { status: { eq: 'deferred' } } });
     expect(res.data?.[KEY]).toMatchObject([{ title: 'created', number: shortId }]);
+  });
+
+  it('runs board actions in the frame transaction, and concurrent ones lose no notes line', async () => {
+    const action = (name: string, params: Record<string, unknown>) =>
+      composed.engine.mutate({
+        frame: {
+          [`cortext-board/${name}`]: { params, fields: { number: true, priority: true } }
+        } as never,
+        ctx: {
+          identity: {
+            id: WRITER,
+            agentKeyId: WRITER,
+            grants: { 'cortext-board': ['read', 'mutate'] }
+          },
+          headers: {},
+          meta: {}
+        } as never
+      });
+    const made = await action('createTodo', {
+      project: 'beta',
+      title: 'from the board',
+      area: 'area',
+      priority: 'low',
+      by: 'Sam'
+    });
+    expect(made.errors).toBeUndefined();
+    const number = (made.data?.['cortext-board/createTodo'] as { number: number } | undefined)
+      ?.number;
+    expect(number).toBeGreaterThan(0);
+
+    // Six people change the area at once. Each change reads the area under the row lock, so the
+    // notes lines form one chain: every line starts from the area the line before it set.
+    const changes = await Promise.all(
+      [0, 1, 2, 3, 4, 5].map((i) =>
+        action('changeTodo', { project: 'beta', number, area: `a${i}`, by: `person ${i}` })
+      )
+    );
+    for (const env of changes) expect(env.errors).toBeUndefined();
+
+    const ds = composed.engine.datasetFor(CORTEXT_NAMESPACE);
+    const { rows } = (await ds?.read('Todo', {
+      where: { title: { eq: 'from the board' } },
+      limit: 2
+    })) ?? { rows: [] };
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?._metadata?.createdBy).toEqual({ kind: 'agent', id: WRITER });
+    const [first, ...lines] = String(rows[0]?.notes).split('\n');
+    expect(first).toBe('2026-12-18T12:00Z Sam via the board: created');
+    expect(lines).toHaveLength(6);
+    let area = 'area';
+    for (const line of lines) {
+      const m = / area (\S+) to (a\d)$/.exec(line);
+      expect(m?.[1]).toBe(area);
+      area = m?.[2] ?? '';
+    }
+    expect(rows[0]?.area).toBe(area);
   });
 });

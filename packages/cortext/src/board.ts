@@ -1,19 +1,26 @@
 /**
- * The board namespace: a read-only view of the listed projects' Todos, for a service that shows
- * them on a board.
+ * The board namespace: the listed projects' Todos, for a service that shows them on a board.
  *
  * Registered under the literal name `cortext-board` (whatever the coordinator namespace is called)
- * and only when `boardProjects` is configured. It holds no rows and has no mutations. A key granted
- * this namespace alone cannot read the coordinator namespace, which holds memories, decisions and
- * session logs.
+ * and only when `boardProjects` is configured. It holds no rows. A key granted this namespace alone
+ * cannot read the coordinator namespace, which holds memories, decisions and session logs.
+ *
+ * A key granted `mutate` here may also change the listed projects' Todos through six actions:
+ * createTodo, changeTodo, deferTodo, closeTodo, giveTodo and putBackTodo. Each names the Todo's
+ * `project` and the person it acts for (`by`), which the service states and nothing here checks,
+ * and adds a line to the Todo's notes saying who changed what.
  */
 
 import type {
   Dataset,
+  EdgesStore,
+  FieldDef,
   NamespaceDefinition,
   ReadResult,
+  RequestContext,
   ResolverArgs,
   Row,
+  TypedResolver,
   WhereClause
 } from '@mnmal-ai/substrate/sdk';
 import {
@@ -22,14 +29,19 @@ import {
   field,
   or,
   ResolverFrameError,
-  requireIdentity
+  requireIdentity,
+  resolveEntityRow,
+  resolveIdentity
 } from '@mnmal-ai/substrate/sdk';
 import {
   TODO_LIFECYCLE_VOCAB,
   TODO_PRIORITY_VOCAB,
   TODO_RESOLUTION_VOCAB
 } from './kernel/index.js';
+import { isLocalIdentity } from './participants.js';
+import { coordinatorWrite, FIELD_MAX_CHARS, onTransaction } from './relay/deliver.js';
 import type { RelayRuntime } from './relay/runtime.js';
+import { claimHolder, withoutSessionTags } from './todo-claim.js';
 
 export const BOARD_NAMESPACE = 'cortext-board';
 /** How long a closed Todo stays on the board after its last change. */
@@ -37,6 +49,21 @@ const CLOSED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SUPPORTED =
   "cortext-board/Todo takes 'where' on project (eq, in) and status (eq, in), 'limit' and 'cursor'";
+
+const BOARD_FIELDS: Record<string, FieldDef> = {
+  id: field.string(),
+  number: field.number(),
+  title: field.string(),
+  area: field.string(),
+  priority: field.enum(TODO_PRIORITY_VOCAB),
+  status: field.enum(TODO_LIFECYCLE_VOCAB),
+  resolution: field.enum(TODO_RESOLUTION_VOCAB, { nullable: true }),
+  project: field.string(),
+  owner: field.string({ nullable: true }),
+  session: field.string({ nullable: true }),
+  blockedBy: field.list(field.number()),
+  changedAt: field.date()
+};
 
 function refuse(what: string): never {
   throw new ResolverFrameError('unsupported_board_read', `${what} is not supported: ${SUPPORTED}`);
@@ -74,9 +101,16 @@ async function ownerKids(ds: Dataset, todos: Row[]): Promise<Map<unknown, string
   return new Map(rows.map((r) => [r.id, String(r.kid)]));
 }
 
-function boardRow(t: Row, kids: Map<unknown, string>): Row {
+/** The session holding `t`: a fresh claim, else a `session:` tag from before claims were stored. */
+function sessionOf(t: Row, now: Date): string | null {
+  const holder = claimHolder(t, now);
+  if (holder !== null) return holder.replace(/^session:/, '');
   const tags = Array.isArray(t.tags) ? t.tags : [];
   const session = tags.map((tag) => /^session:([A-Za-z0-9]{8})$/.exec(String(tag))?.[1]);
+  return session.find((s) => s !== undefined) ?? null;
+}
+
+function boardRow(t: Row, kids: Map<unknown, string>, now: Date): Row {
   // `blockedBy` is prose that can name people and places, so only its item numbers leave.
   const blockers = String(t.blockedBy ?? '').matchAll(/#(\d+)/g);
   return {
@@ -89,15 +123,307 @@ function boardRow(t: Row, kids: Map<unknown, string>): Row {
     resolution: t.resolution ?? null,
     project: t.project,
     owner: kids.get(t.owner) ?? null,
-    session: session.find((s) => s !== undefined) ?? null,
+    session: sessionOf(t, now),
     blockedBy: [...new Set([...blockers].map((m) => Number(m[1])))],
     changedAt: t._metadata?.updatedAt
   } as Row;
 }
 
+type BoardRuntime = Pick<RelayRuntime, 'engine' | 'edges' | 'mailNamespace' | 'now'>;
+
+/** What an action changes on a Todo, the words for its notes line, and whether a claim ends. */
+interface Change {
+  set: Record<string, unknown>;
+  what: string;
+  endsClaim: boolean;
+}
+
+interface UpdateAction {
+  params: Record<string, FieldDef>;
+  change(todo: Row, p: Record<string, unknown>, ds: Dataset): Promise<Change | null>;
+}
+
+function invalid(name: string, key: string, message: string): never {
+  throw new ResolverFrameError('invalid_value', `${name}: '${key}' ${message}`, { field: key });
+}
+
+/** A non-empty string param, at most FIELD_MAX_CHARS long. */
+function text(name: string, p: Record<string, unknown>, key: string): string {
+  const v = p[key];
+  if (typeof v !== 'string' || v.trim() === '') {
+    throw new ResolverFrameError(`missing_${key}`, `${name}: params.${key} is required`, {
+      field: key
+    });
+  }
+  if (v.length > FIELD_MAX_CHARS)
+    invalid(name, key, `is longer than ${FIELD_MAX_CHARS} characters`);
+  return v.trim();
+}
+
+function optionalText(name: string, p: Record<string, unknown>, key: string): string | undefined {
+  return p[key] === undefined || p[key] === null ? undefined : text(name, p, key);
+}
+
+function oneOf<T extends string>(
+  name: string,
+  p: Record<string, unknown>,
+  key: string,
+  vocab: readonly T[]
+): T | undefined {
+  const v = p[key];
+  if (v === undefined || v === null) return undefined;
+  if (!vocab.includes(v as T)) invalid(name, key, `must be one of ${vocab.join(', ')}`);
+  return v as T;
+}
+
+/** A closed Todo made live again loses its resolution and comes out of the archive. */
+const reopened = (todo: Row, status: string): Record<string, unknown> =>
+  todo.status === 'closed' && status !== 'closed' ? { resolution: null, archived: false } : {};
+
+const BOARD_STATUSES = ['open', 'in_progress', 'blocked'] as const;
+
+const UPDATE_ACTIONS: Record<string, UpdateAction> = {
+  changeTodo: {
+    params: {
+      priority: field.string({ nullable: true }),
+      status: field.string({ nullable: true }),
+      area: field.string({ nullable: true })
+    },
+    async change(todo, p) {
+      const name = 'changeTodo';
+      const next = {
+        priority: oneOf(name, p, 'priority', TODO_PRIORITY_VOCAB),
+        status: oneOf(name, p, 'status', BOARD_STATUSES),
+        area: optionalText(name, p, 'area')
+      };
+      if (Object.values(next).every((v) => v === undefined)) {
+        throw new ResolverFrameError(
+          'nothing_to_change',
+          `${name}: give at least one of priority, status and area`,
+          {}
+        );
+      }
+      const set: Record<string, unknown> = {};
+      const parts: string[] = [];
+      for (const [key, value] of Object.entries(next)) {
+        if (value === undefined || value === todo[key]) continue;
+        set[key] = value;
+        parts.push(`${key} ${String(todo[key])} to ${value}`);
+      }
+      if (parts.length === 0) return null;
+      if (next.status !== undefined) Object.assign(set, reopened(todo, next.status));
+      return { set, what: parts.join('; '), endsClaim: set.status === 'open' };
+    }
+  },
+  deferTodo: {
+    params: { revisitWhen: field.string() },
+    async change(todo, p) {
+      const revisitWhen = text('deferTodo', p, 'revisitWhen');
+      return {
+        set: { status: 'deferred', revisitWhen, ...reopened(todo, 'deferred') },
+        what: `deferred until ${revisitWhen}`,
+        endsClaim: true
+      };
+    }
+  },
+  closeTodo: {
+    params: { resolution: field.string(), reason: field.string({ nullable: true }) },
+    async change(_todo, p) {
+      const resolution = oneOf('closeTodo', p, 'resolution', TODO_RESOLUTION_VOCAB);
+      if (resolution === undefined) invalid('closeTodo', 'resolution', 'is required');
+      const reason = optionalText('closeTodo', p, 'reason');
+      return {
+        set: { status: 'closed', resolution, archived: true },
+        what: `closed as ${resolution}${reason !== undefined ? `: ${reason}` : ''}`,
+        endsClaim: true
+      };
+    }
+  },
+  giveTodo: {
+    params: { to: field.string({ nullable: true }) },
+    async change(todo, p, ds) {
+      if (!('to' in p)) invalid('giveTodo', 'to', 'is required: a kid, or null for nobody');
+      let owner: Row | null = null;
+      if (p.to !== null) {
+        const kid = text('giveTodo', p, 'to');
+        const { rows } = await ds.read('AgentIdentity', { where: { kid: { eq: kid } }, limit: 1 });
+        owner = rows[0] ?? null;
+        if (owner === null) {
+          throw new ResolverFrameError('unknown_agent', `giveTodo: no agent '${kid}' here`, {
+            field: 'to'
+          });
+        }
+        if (!isLocalIdentity(owner)) {
+          throw new ResolverFrameError(
+            'remote_owner',
+            `giveTodo: '${kid}' is an identity on another server and cannot own a Todo`,
+            { field: 'to' }
+          );
+        }
+      }
+      const id = owner?.id ?? null;
+      return {
+        set: { owner: id },
+        what: owner !== null ? `given to ${String(owner.kid)}` : 'given to nobody',
+        endsClaim: id !== (todo.owner ?? null)
+      };
+    }
+  },
+  putBackTodo: {
+    params: {},
+    async change(todo) {
+      return {
+        set: { status: 'open', owner: null, ...reopened(todo, 'open') },
+        what: 'put back',
+        endsClaim: true
+      };
+    }
+  }
+};
+
+const CREATE_PARAMS: Record<string, FieldDef> = {
+  title: field.string(),
+  area: field.string(),
+  priority: field.string(),
+  notes: field.string({ nullable: true })
+};
+
+/** Builds the six actions over the coordinator's Todos. */
+function boardActions(
+  rt: BoardRuntime,
+  projects: readonly string[],
+  boardDataset: () => Dataset
+): Array<[string, 'create' | 'update', Record<string, FieldDef>, TypedResolver<Row>]> {
+  const common = (name: string, args: ResolverArgs, own: Record<string, FieldDef>) => {
+    const p = args.params ?? {};
+    const allowed = new Set(['project', 'by', ...(name === 'createTodo' ? [] : ['number'])]);
+    for (const key of Object.keys(p)) {
+      if (!allowed.has(key) && !(key in own)) {
+        throw new ResolverFrameError('unknown_param', `${name}: unknown param '${key}'`, {
+          field: key
+        });
+      }
+    }
+    const project = text(name, p, 'project');
+    if (!projects.includes(project)) {
+      throw new ResolverFrameError(
+        'not_on_board',
+        `${name}: project '${project}' is not on the board`,
+        { field: 'project' }
+      );
+    }
+    return { p, project, by: text(name, p, 'by') };
+  };
+
+  /** One notes line: when (UTC, to the minute), who, and what changed, all on one line. */
+  const noteLine = (by: string, what: string) =>
+    `${rt.now().toISOString().slice(0, 16)}Z ${by} via the board: ${what}`.replace(/\s+/g, ' ');
+  const withLine = (notes: unknown, line: string) =>
+    typeof notes === 'string' && notes !== '' ? `${notes}\n${line}` : line;
+
+  const run = <T>(
+    args: ResolverArgs,
+    fn: (ds: Dataset, edges: EdgesStore) => Promise<T>
+  ): Promise<T> => onTransaction(rt as RelayRuntime, args.dataset ?? boardDataset(), fn);
+
+  const answer = async (ds: Dataset, row: Row | null): Promise<Row> => {
+    if (row === null) throw new ResolverFrameError('not_found', 'the Todo is gone', {});
+    return boardRow(row, await ownerKids(ds, [row]), rt.now());
+  };
+
+  const create: TypedResolver<Row> = async (ctx: RequestContext, args: ResolverArgs) => {
+    const name = 'createTodo';
+    const { p, project, by } = common(name, args, CREATE_PARAMS);
+    const title = text(name, p, 'title');
+    const area = text(name, p, 'area');
+    const priority = oneOf(name, p, 'priority', TODO_PRIORITY_VOCAB);
+    if (priority === undefined) invalid(name, 'priority', 'is required');
+    const notes = typeof p.notes === 'string' && p.notes !== '' ? p.notes : undefined;
+    return run(args, async (ds, edges) => {
+      const row = await coordinatorWrite(
+        rt as RelayRuntime,
+        { ds, edges, ...(args.onWrite !== undefined ? { onWrite: args.onWrite } : {}) },
+        resolveIdentity(ctx),
+        'Todo',
+        'create',
+        {
+          title,
+          area,
+          priority,
+          project,
+          status: 'open',
+          notes: withLine(notes, noteLine(by, 'created'))
+        }
+      );
+      return answer(ds, row);
+    });
+  };
+
+  const update =
+    (name: string, action: UpdateAction): TypedResolver<Row> =>
+    async (ctx: RequestContext, args: ResolverArgs) => {
+      const { p, project, by } = common(name, args, action.params);
+      const number = p.number;
+      if (typeof number !== 'number' || !Number.isInteger(number)) {
+        throw new ResolverFrameError('missing_number', `${name}: params.number is required`, {
+          field: 'number'
+        });
+      }
+      return run(args, async (ds, edges) => {
+        let todo = await resolveEntityRow(ds, 'Todo', number);
+        if (todo !== null && ds.lockForUpdate !== undefined && ds.serialTransactions !== true) {
+          await ds.lockForUpdate('Todo', [todo.id as string]);
+          todo = await resolveEntityRow(ds, 'Todo', todo.id as string);
+        }
+        if (todo === null) {
+          throw new ResolverFrameError('not_found', `${name}: no Todo #${number}`, {
+            field: 'number'
+          });
+        }
+        if (todo.project !== project) {
+          throw new ResolverFrameError(
+            'wrong_project',
+            `${name}: Todo #${number} is not in project '${project}'`,
+            { field: 'project' }
+          );
+        }
+        const change = await action.change(todo, p, ds);
+        if (change === null) return answer(ds, todo);
+        const set = { ...change.set };
+        if (change.endsClaim) {
+          set.claimedBy = null;
+          if (Array.isArray(todo.tags)) set.tags = withoutSessionTags(todo.tags);
+        }
+        set.notes = withLine(todo.notes, noteLine(by, change.what));
+        const row = await coordinatorWrite(
+          rt as RelayRuntime,
+          { ds, edges, ...(args.onWrite !== undefined ? { onWrite: args.onWrite } : {}) },
+          resolveIdentity(ctx),
+          'Todo',
+          'update',
+          { id: todo.id, ...set }
+        );
+        return answer(ds, row);
+      });
+    };
+
+  return [
+    ['createTodo', 'create', CREATE_PARAMS, create],
+    ...Object.entries(UPDATE_ACTIONS).map(
+      ([name, action]) =>
+        [name, 'update', { number: field.number(), ...action.params }, update(name, action)] as [
+          string,
+          'update',
+          Record<string, FieldDef>,
+          TypedResolver<Row>
+        ]
+    )
+  ];
+}
+
 /** `rt.mailNamespace` is the coordinator namespace, which holds the Todos as well as the mail. */
 export function buildBoardNamespace(
-  rt: Pick<RelayRuntime, 'engine' | 'mailNamespace' | 'now'>,
+  rt: BoardRuntime,
   projects: readonly string[]
 ): NamespaceDefinition {
   const readTodos = async (args: ResolverArgs): Promise<ReadResult> => {
@@ -107,7 +433,8 @@ export function buildBoardNamespace(
     if (ds === undefined) {
       throw new ResolverFrameError('board_not_ready', 'the server has not finished starting');
     }
-    const since = new Date(rt.now().getTime() - CLOSED_SHOWN_MS).toISOString();
+    const now = rt.now();
+    const since = new Date(now.getTime() - CLOSED_SHOWN_MS).toISOString();
     const page = await ds.read('Todo', {
       where: {
         AND: [
@@ -122,38 +449,40 @@ export function buildBoardNamespace(
       ...(params.cursor !== undefined ? { cursor: params.cursor as string } : {})
     });
     const kids = await ownerKids(ds, page.rows);
-    return { ...page, rows: page.rows.map((t) => boardRow(t, kids)) };
+    return { ...page, rows: page.rows.map((t) => boardRow(t, kids, now)) };
   };
 
   return {
     namespace: BOARD_NAMESPACE,
     install(ctx) {
+      // The coordinator writes need the engine's edges store, which every namespace shares.
+      rt.edges ??= ctx.edges;
       // Identity is required whatever `cfg.auth` says: the listed titles are not for anonymous reads.
       const requireCaller = or(
         requireIdentity(),
         denyAll('the board namespace requires an authenticated identity')
       );
+      const policy =
+        ctx.pluginPolicy !== undefined ? and(ctx.pluginPolicy, requireCaller) : requireCaller;
       ctx.registry.register('Todo', {
         kind: 'type',
-        fields: {
-          id: field.string(),
-          number: field.number(),
-          title: field.string(),
-          area: field.string(),
-          priority: field.enum(TODO_PRIORITY_VOCAB),
-          status: field.enum(TODO_LIFECYCLE_VOCAB),
-          resolution: field.enum(TODO_RESOLUTION_VOCAB, { nullable: true }),
-          project: field.string(),
-          owner: field.string({ nullable: true }),
-          session: field.string({ nullable: true }),
-          blockedBy: field.list(field.number()),
-          changedAt: field.date()
-        },
+        fields: BOARD_FIELDS,
         orderedBy: { changedAt: 'desc' },
-        policy:
-          ctx.pluginPolicy !== undefined ? and(ctx.pluginPolicy, requireCaller) : requireCaller,
+        policy,
         resolver: async (_rctx, args) => readTodos(args)
       });
+      const common = { project: field.string(), by: field.string() };
+      for (const [name, verb, params, resolver] of boardActions(rt, projects, () => ctx.dataset)) {
+        ctx.registry.register(name, {
+          kind: 'mutation',
+          verb,
+          params: { ...common, ...params },
+          returns: field.struct(BOARD_FIELDS),
+          fields: BOARD_FIELDS,
+          policy,
+          resolver
+        });
+      }
     }
   };
 }
