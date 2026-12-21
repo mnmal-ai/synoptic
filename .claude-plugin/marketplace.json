@@ -10,7 +10,7 @@
         "source": "git-subdir",
         "url": "mnmal-ai/synoptic",
         "path": "packages/cortext-plugin",
-        "ref": "v2.17.0"
+        "ref": "v2.18.0"
       },
       "description": "Session cold-start, the agent inbox and /substrate-setup onboarding for Claude Code, backed by a Substrate server you run. Set SUBSTRATE_URL to it. Its hooks see your prompts and tool calls, to deliver agent mail and, if you turn it on, to share the session to that server. They never approve or change a tool call.",
       "author": {
