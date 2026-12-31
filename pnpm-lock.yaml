@@ -217,7 +217,7 @@ catalogs:
 overrides:
   zod@<4.6.6: ^4.6.7
   toml@<=5.0.0: ^5.0.1
-  effect@>=4.0.0-beta.0 <4.0.0-beta.103: 4.2.1
+  effect@>=4.0.0-beta.0 <4.0.0-beta.103: 4.2.3
   cross-spawn@<7.1.2: ^7.1.2
   tar@<8.1.6: ^8.1.6
   glob@<15.0.3: ^15.0.3
@@ -1476,6 +1476,11 @@ packages:
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
+    peerDependencies:
+      ajv: ^8.0.0
+    peerDependenciesMeta:
+      ajv:
+        optional: true
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
@@ -1662,8 +1667,8 @@ packages:
   effect@4.1.0:
     resolution: {integrity: sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==}
 
-  effect@4.2.1:
-    resolution: {integrity: sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==}
+  effect@4.2.3:
+    resolution: {integrity: sha512-2PnV/2Esh4NoB315HaDO9XCQDoSOkIXjfcUXbdLfM+or8GG0qfKZD34Kk15t10nbotUvYfj1dbz2RgvWFs/XiA==}
 
   empathic@2.0.1:
     resolution: {integrity: sha512-YGRs8knHhKHVShLkFET/rWAU8kmHbOV5LwN938RHI0pljAJ1Gf6SzXsSmRaEzcXTtOOmVqJ5+WtQPL5uigY50Q==}
@@ -3326,7 +3331,7 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 3.0.8
       '@opencode-ai/sdk': 1.19.6
-      effect: 4.2.1
+      effect: 4.2.3
       zod: 4.6.7
 
   '@opencode-ai/sdk@1.19.6':
@@ -3977,7 +3982,7 @@ snapshots:
 
   effect@4.1.0: {}
 
-  effect@4.2.1: {}
+  effect@4.2.3: {}
 
   empathic@2.0.1: {}
 
