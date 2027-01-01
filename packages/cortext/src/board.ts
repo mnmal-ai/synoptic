@@ -5,10 +5,11 @@
  * and only when `boardProjects` is configured. It holds no rows. A key granted this namespace alone
  * cannot read the coordinator namespace, which holds memories, decisions and session logs.
  *
- * A key granted `mutate` here may also change the listed projects' Todos through six actions:
- * createTodo, changeTodo, deferTodo, closeTodo, giveTodo and putBackTodo. Each names the Todo's
- * `project` and the person it acts for (`by`), which the service states and nothing here checks,
- * and adds a line to the Todo's notes saying who changed what.
+ * A key granted `mutate` here may also change the listed projects' Todos through seven actions:
+ * createTodo, changeTodo, deferTodo, closeTodo, giveTodo, putBackTodo and addTodoNote. Each names
+ * the Todo's `project` and the person it acts for (`by`), which the service states and nothing
+ * here checks, and adds one line to the Todo's notes saying who changed what. A Todo's board row
+ * carries only the lines addTodoNote wrote (`boardNotes`), never the rest of its notes.
  */
 
 import type {
@@ -47,6 +48,13 @@ export const BOARD_NAMESPACE = 'cortext-board';
 /** How long a closed Todo stays on the board after its last change. */
 const CLOSED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The longest note text addTodoNote, or createTodo's `notes`, takes. */
+const NOTE_MAX_CHARS = 2000;
+/** How many of a Todo's newest board notes its row carries. */
+const BOARD_NOTES_SHOWN = 20;
+/** One board note line: `<UTC minute>Z <by> via the board: note: <text>`. */
+const NOTE_LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) (.+?) via the board: note: (.*)$/;
+
 const SUPPORTED =
   "cortext-board/Todo takes 'where' on project (eq, in) and status (eq, in), 'limit' and 'cursor'";
 
@@ -62,7 +70,11 @@ const BOARD_FIELDS: Record<string, FieldDef> = {
   owner: field.string({ nullable: true }),
   session: field.string({ nullable: true }),
   blockedBy: field.list(field.number()),
-  changedAt: field.date()
+  changedAt: field.date(),
+  boardNotes: field.list(
+    field.struct({ at: field.string(), by: field.string(), text: field.string() })
+  ),
+  boardNotesOmitted: field.number()
 };
 
 function refuse(what: string): never {
@@ -110,9 +122,19 @@ function sessionOf(t: Row, now: Date): string | null {
   return session.find((s) => s !== undefined) ?? null;
 }
 
+/** The note lines addTodoNote wrote into `notes`, oldest first. */
+function boardNotes(notes: unknown): Array<{ at: string; by: string; text: string }> {
+  if (typeof notes !== 'string') return [];
+  return notes.split('\n').flatMap((line) => {
+    const m = NOTE_LINE.exec(line);
+    return m === null ? [] : [{ at: m[1] as string, by: m[2] as string, text: m[3] as string }];
+  });
+}
+
 function boardRow(t: Row, kids: Map<unknown, string>, now: Date): Row {
   // `blockedBy` is prose that can name people and places, so only its item numbers leave.
   const blockers = String(t.blockedBy ?? '').matchAll(/#(\d+)/g);
+  const notes = boardNotes(t.notes);
   return {
     id: t.id,
     number: t.shortId,
@@ -125,7 +147,9 @@ function boardRow(t: Row, kids: Map<unknown, string>, now: Date): Row {
     owner: kids.get(t.owner) ?? null,
     session: sessionOf(t, now),
     blockedBy: [...new Set([...blockers].map((m) => Number(m[1])))],
-    changedAt: t._metadata?.updatedAt
+    changedAt: t._metadata?.updatedAt,
+    boardNotes: notes.slice(-BOARD_NOTES_SHOWN),
+    boardNotesOmitted: Math.max(0, notes.length - BOARD_NOTES_SHOWN)
   } as Row;
 }
 
@@ -147,21 +171,30 @@ function invalid(name: string, key: string, message: string): never {
   throw new ResolverFrameError('invalid_value', `${name}: '${key}' ${message}`, { field: key });
 }
 
-/** A non-empty string param, at most FIELD_MAX_CHARS long. */
-function text(name: string, p: Record<string, unknown>, key: string): string {
+/** A non-empty string param, at most `max` characters long, trimmed. */
+function text(
+  name: string,
+  p: Record<string, unknown>,
+  key: string,
+  max = FIELD_MAX_CHARS
+): string {
   const v = p[key];
   if (typeof v !== 'string' || v.trim() === '') {
     throw new ResolverFrameError(`missing_${key}`, `${name}: params.${key} is required`, {
       field: key
     });
   }
-  if (v.length > FIELD_MAX_CHARS)
-    invalid(name, key, `is longer than ${FIELD_MAX_CHARS} characters`);
+  if (v.length > max) invalid(name, key, `is longer than ${max} characters`);
   return v.trim();
 }
 
-function optionalText(name: string, p: Record<string, unknown>, key: string): string | undefined {
-  return p[key] === undefined || p[key] === null ? undefined : text(name, p, key);
+function optionalText(
+  name: string,
+  p: Record<string, unknown>,
+  key: string,
+  max = FIELD_MAX_CHARS
+): string | undefined {
+  return p[key] === undefined || p[key] === null ? undefined : text(name, p, key, max);
 }
 
 function oneOf<T extends string>(
@@ -185,6 +218,7 @@ const BOARD_STATUSES = ['open', 'in_progress', 'blocked'] as const;
 const UPDATE_ACTIONS: Record<string, UpdateAction> = {
   changeTodo: {
     params: {
+      title: field.string({ nullable: true }),
       priority: field.string({ nullable: true }),
       status: field.string({ nullable: true }),
       area: field.string({ nullable: true })
@@ -192,6 +226,7 @@ const UPDATE_ACTIONS: Record<string, UpdateAction> = {
     async change(todo, p) {
       const name = 'changeTodo';
       const next = {
+        title: optionalText(name, p, 'title'),
         priority: oneOf(name, p, 'priority', TODO_PRIORITY_VOCAB),
         status: oneOf(name, p, 'status', BOARD_STATUSES),
         area: optionalText(name, p, 'area')
@@ -199,7 +234,7 @@ const UPDATE_ACTIONS: Record<string, UpdateAction> = {
       if (Object.values(next).every((v) => v === undefined)) {
         throw new ResolverFrameError(
           'nothing_to_change',
-          `${name}: give at least one of priority, status and area`,
+          `${name}: give at least one of title, priority, status and area`,
           {}
         );
       }
@@ -278,6 +313,13 @@ const UPDATE_ACTIONS: Record<string, UpdateAction> = {
         endsClaim: true
       };
     }
+  },
+  addTodoNote: {
+    params: { text: field.string() },
+    async change(_todo, p) {
+      const note = text('addTodoNote', p, 'text', NOTE_MAX_CHARS);
+      return { set: {}, what: `note: ${note}`, endsClaim: false };
+    }
   }
 };
 
@@ -288,7 +330,7 @@ const CREATE_PARAMS: Record<string, FieldDef> = {
   notes: field.string({ nullable: true })
 };
 
-/** Builds the six actions over the coordinator's Todos. */
+/** Builds the seven actions over the coordinator's Todos. */
 function boardActions(
   rt: BoardRuntime,
   projects: readonly string[],
@@ -338,7 +380,11 @@ function boardActions(
     const area = text(name, p, 'area');
     const priority = oneOf(name, p, 'priority', TODO_PRIORITY_VOCAB);
     if (priority === undefined) invalid(name, 'priority', 'is required');
-    const notes = typeof p.notes === 'string' && p.notes !== '' ? p.notes : undefined;
+    // Folded into the `created` line, so no text of the service's starts a line of its own.
+    const notes =
+      typeof p.notes === 'string' && p.notes.trim() === ''
+        ? undefined
+        : optionalText(name, p, 'notes', NOTE_MAX_CHARS);
     return run(args, async (ds, edges) => {
       const row = await coordinatorWrite(
         rt as RelayRuntime,
@@ -352,7 +398,7 @@ function boardActions(
           priority,
           project,
           status: 'open',
-          notes: withLine(notes, noteLine(by, 'created'))
+          notes: noteLine(by, notes !== undefined ? `created: ${notes}` : 'created')
         }
       );
       return answer(ds, row);
