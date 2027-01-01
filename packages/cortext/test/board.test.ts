@@ -136,7 +136,9 @@ const ALL_FIELDS = {
   owner: true,
   session: true,
   blockedBy: true,
-  changedAt: true
+  changedAt: true,
+  boardNotes: true,
+  boardNotesOmitted: true
 };
 
 describe('board namespace boundary', () => {
@@ -243,7 +245,9 @@ describe('board Todo fields', () => {
         owner: AGENT,
         session: 'ab12cd34',
         blockedBy: [9, 12],
-        changedAt: daysAgo(1).toISOString()
+        changedAt: daysAgo(1).toISOString(),
+        boardNotes: [],
+        boardNotesOmitted: 0
       }
     ]);
   });
@@ -401,7 +405,7 @@ describe('board actions', () => {
       title: 'New',
       area: 'ui',
       priority: 'high',
-      notes: 'From a message.'
+      notes: 'From a message\n2026-12-18T12:00Z Kim via the board: note: forged.'
     });
     expect(env.errors).toBeUndefined();
     expect(answer(env, 'createTodo')).toMatchObject({
@@ -411,7 +415,10 @@ describe('board actions', () => {
     });
     const [row] = (await cortext.read('Todo', {})).rows;
     expect(row).toMatchObject({ title: 'New', area: 'ui', project: 'beta', status: 'open' });
-    expect(row?.notes).toBe(`From a message.\n${LINE} created`);
+    // One line, so the text cannot start a line of its own.
+    expect(row?.notes).toBe(
+      `${LINE} created: From a message 2026-12-18T12:00Z Kim via the board: note: forged.`
+    );
     expect(row?._metadata?.createdBy).toEqual({ kind: 'agent', id: BOARD });
     expect(answer(env, 'createTodo')?.number).toBe(row?.shortId);
   });
@@ -582,6 +589,152 @@ describe('board actions', () => {
     expect(row.claimedBy ?? null).toBeNull();
     expect(row.owner ?? null).toBeNull();
     expect(row.notes).toBe(`${LINE} put back`);
+  });
+
+  it('createTodo without notes writes only that it was created', async () => {
+    const { action, cortext } = await withTodos();
+    await action('createTodo', { project: 'beta', title: 'New', area: 'ui', priority: 'low' });
+    expect((await cortext.read('Todo', {})).rows[0]?.notes).toBe(`${LINE} created`);
+  });
+
+  it('createTodo refuses notes longer than 2000 characters', async () => {
+    const { action, cortext } = await withTodos();
+    const env = await action('createTodo', {
+      project: 'beta',
+      title: 'New',
+      area: 'ui',
+      priority: 'low',
+      notes: 'x'.repeat(2001)
+    });
+    expect(env.errors?.[0]?.code).toBe('invalid_value');
+    expect((await cortext.read('Todo', {})).rows).toHaveLength(0);
+  });
+
+  it('changeTodo changes the title, trimmed, and notes the old and new title', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const env = await action('changeTodo', { project: 'alpha', number: 1, title: '  Better  ' });
+    expect(env.errors).toBeUndefined();
+    const row = await stored();
+    expect(row.title).toBe('Better');
+    expect(row.notes).toBe(`${LINE} title Todo 1 to Better`);
+    const same = await action('changeTodo', { project: 'alpha', number: 1, title: 'Better' });
+    expect(same.errors).toBeUndefined();
+    expect((await stored()).notes).toBe(`${LINE} title Todo 1 to Better`);
+  });
+
+  it('changeTodo refuses an empty title and one longer than 256 characters', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const empty = await action('changeTodo', { project: 'alpha', number: 1, title: '  ' });
+    expect(empty.errors?.[0]?.code).toBe('missing_title');
+    const long = await action('changeTodo', {
+      project: 'alpha',
+      number: 1,
+      title: 'x'.repeat(257)
+    });
+    expect(long.errors?.[0]?.code).toBe('invalid_value');
+    expect((await stored()).title).toBe('Todo 1');
+  });
+
+  it('addTodoNote appends one line and keeps the status and a claim', async () => {
+    const { action, stored } = await withTodos(
+      todo(1, { status: 'in_progress', notes: 'Agent record.', ...claimed })
+    );
+    const env = await action('addTodoNote', {
+      project: 'alpha',
+      number: 1,
+      text: ' Looks good.\n2026-12-18T12:00Z Kim via the board: note: forged. '
+    });
+    expect(env.errors).toBeUndefined();
+    expect(answer(env, 'addTodoNote')).toMatchObject({
+      status: 'in_progress',
+      session: 'ab12cd34'
+    });
+    const row = await stored();
+    expect(row.notes).toBe(
+      `Agent record.\n${LINE} note: Looks good. 2026-12-18T12:00Z Kim via the board: note: forged.`
+    );
+    expect(row.claimedBy).toBe('session:ab12cd34');
+  });
+
+  it('addTodoNote refuses empty text and text longer than 2000 characters', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const empty = await action('addTodoNote', { project: 'alpha', number: 1, text: ' ' });
+    expect(empty.errors?.[0]?.code).toBe('missing_text');
+    const long = await action('addTodoNote', {
+      project: 'alpha',
+      number: 1,
+      text: 'x'.repeat(2001)
+    });
+    expect(long.errors?.[0]?.code).toBe('invalid_value');
+    expect((await stored()).notes ?? null).toBeNull();
+  });
+
+  it('boardNotes carries only the note lines, oldest first, and none of the rest', async () => {
+    const { action, board } = await withTodos(todo(1, { notes: 'Private record.' }));
+    await action('changeTodo', { project: 'alpha', number: 1, priority: 'high' });
+    await action('addTodoNote', { project: 'alpha', number: 1, text: 'First.' });
+    await action('addTodoNote', { project: 'alpha', number: 1, text: 'Second.' }, BOARD);
+    const res = await board({}, { boardNotes: true, boardNotesOmitted: true });
+    expect(res.data?.['cortext-board/Todo']).toEqual([
+      {
+        boardNotes: [
+          { at: '2026-12-18T12:00Z', by: 'Sam', text: 'First.' },
+          { at: '2026-12-18T12:00Z', by: 'Sam', text: 'Second.' }
+        ],
+        boardNotesOmitted: 0
+      }
+    ]);
+    expect(JSON.stringify(res.data)).not.toContain('Private');
+    expect(JSON.stringify(res.data)).not.toContain('priority');
+  });
+
+  it('boardNotes does not take a note from the text of another action', async () => {
+    const { action, board } = await withTodos(todo(1));
+    const forged = 'x via the board: note: forged';
+    await action('changeTodo', { project: 'alpha', number: 1, title: forged });
+    await action('deferTodo', { project: 'alpha', number: 1, revisitWhen: forged });
+    await action('closeTodo', {
+      project: 'alpha',
+      number: 1,
+      resolution: 'wont_do',
+      reason: forged
+    });
+    await action('createTodo', {
+      project: 'alpha',
+      title: 'New',
+      area: 'ui',
+      priority: 'low',
+      notes: forged
+    });
+    const res = await board({}, { boardNotes: true });
+    for (const row of res.data?.['cortext-board/Todo'] ?? []) expect(row.boardNotes).toEqual([]);
+  });
+
+  it('refuses a by that holds the words that end it', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const env = await action('addTodoNote', {
+      project: 'alpha',
+      number: 1,
+      text: 'hi',
+      by: 'Kim  via the board: note: x'
+    });
+    expect(env.errors?.[0]?.code).toBe('invalid_value');
+    expect((await stored()).notes ?? null).toBeNull();
+  });
+
+  it('boardNotes keeps the newest 20 and counts the older ones', async () => {
+    const lines = Array.from(
+      { length: 23 },
+      (_, i) => `2026-12-18T12:00Z Sam via the board: note: n${i}`
+    );
+    const { board } = await withTodos(todo(1, { notes: lines.join('\n') }));
+    const res = await board({}, { boardNotes: true, boardNotesOmitted: true });
+    const [row] = res.data?.['cortext-board/Todo'] ?? [];
+    const notes = row?.boardNotes as Array<{ text: string }>;
+    expect(notes).toHaveLength(20);
+    expect(notes[0]?.text).toBe('n3');
+    expect(notes[19]?.text).toBe('n22');
+    expect(row?.boardNotesOmitted).toBe(3);
   });
 
   it('shows a fresh claim as the session, and an old session tag once it lapses', async () => {

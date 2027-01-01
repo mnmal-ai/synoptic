@@ -236,5 +236,25 @@ describe.skipIf(store === undefined)('the board on Postgres', () => {
       area = m?.[2] ?? '';
     }
     expect(rows[0]?.area).toBe(area);
+
+    // Four people add a note at once. Each appends under the row lock, so all four are kept.
+    const notes = await Promise.all(
+      [0, 1, 2, 3].map((i) =>
+        action('addTodoNote', { project: 'beta', number, text: `note ${i}`, by: `person ${i}` })
+      )
+    );
+    for (const env of notes) expect(env.errors).toBeUndefined();
+    const after = (await ds?.read('Todo', { where: { id: { eq: rows[0]?.id } }, limit: 1 })) ?? {
+      rows: []
+    };
+    const added = String(after.rows[0]?.notes)
+      .split('\n')
+      .filter((l) => l.includes('via the board: note: '));
+    expect(added.map((l) => l.replace(/.*note: /, '')).sort()).toEqual([
+      'note 0',
+      'note 1',
+      'note 2',
+      'note 3'
+    ]);
   });
 });
