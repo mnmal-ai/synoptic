@@ -75,6 +75,8 @@ Each returns the Todo as the board shows it.
 
 - **`by` names the person the service acts for.** Nothing checks it: anyone holding a key with
   `mutate` here can write any name, so grant it only to a service that states who its users are.
+  A `by` that contains `via the board:` is refused (`invalid_value`), because those words end it
+  on every notes line.
 - **Each action adds a line to the Todo's notes**, in UTC to the minute:
   `2026-12-18T12:00Z Sam via the board: priority medium to high`. Whitespace, line breaks
   included, becomes one space, so no text starts a line of its own. A note reads

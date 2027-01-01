@@ -52,8 +52,14 @@ const CLOSED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const NOTE_MAX_CHARS = 2000;
 /** How many of a Todo's newest board notes its row carries. */
 const BOARD_NOTES_SHOWN = 20;
-/** One board note line: `<UTC minute>Z <by> via the board: note: <text>`. */
-const NOTE_LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) (.+?) via the board: note: (.*)$/;
+/** What ends `by` on every notes line the board writes. */
+const BY_END = ' via the board: ';
+/**
+ * One board note line: `<UTC minute>Z <by> via the board: note: <text>`. `by` stops at the first
+ * BY_END, which `by` can never hold, so text after it cannot pass for a note.
+ */
+const NOTE_LINE =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z) ((?:(?! via the board: ).)+) via the board: note: (.*)$/;
 
 const SUPPORTED =
   "cortext-board/Todo takes 'where' on project (eq, in) and status (eq, in), 'limit' and 'cursor'";
@@ -354,7 +360,11 @@ function boardActions(
         { field: 'project' }
       );
     }
-    return { p, project, by: text(name, p, 'by') };
+    const by = text(name, p, 'by');
+    if (by.replace(/\s+/g, ' ').includes(BY_END.trim())) {
+      invalid(name, 'by', `may not contain '${BY_END.trim()}'`);
+    }
+    return { p, project, by };
   };
 
   /** One notes line: when (UTC, to the minute), who, and what changed, all on one line. */

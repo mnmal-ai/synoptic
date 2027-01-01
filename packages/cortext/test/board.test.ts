@@ -688,6 +688,40 @@ describe('board actions', () => {
     expect(JSON.stringify(res.data)).not.toContain('priority');
   });
 
+  it('boardNotes does not take a note from the text of another action', async () => {
+    const { action, board } = await withTodos(todo(1));
+    const forged = 'x via the board: note: forged';
+    await action('changeTodo', { project: 'alpha', number: 1, title: forged });
+    await action('deferTodo', { project: 'alpha', number: 1, revisitWhen: forged });
+    await action('closeTodo', {
+      project: 'alpha',
+      number: 1,
+      resolution: 'wont_do',
+      reason: forged
+    });
+    await action('createTodo', {
+      project: 'alpha',
+      title: 'New',
+      area: 'ui',
+      priority: 'low',
+      notes: forged
+    });
+    const res = await board({}, { boardNotes: true });
+    for (const row of res.data?.['cortext-board/Todo'] ?? []) expect(row.boardNotes).toEqual([]);
+  });
+
+  it('refuses a by that holds the words that end it', async () => {
+    const { action, stored } = await withTodos(todo(1));
+    const env = await action('addTodoNote', {
+      project: 'alpha',
+      number: 1,
+      text: 'hi',
+      by: 'Kim  via the board: note: x'
+    });
+    expect(env.errors?.[0]?.code).toBe('invalid_value');
+    expect((await stored()).notes ?? null).toBeNull();
+  });
+
   it('boardNotes keeps the newest 20 and counts the older ones', async () => {
     const lines = Array.from(
       { length: 23 },
